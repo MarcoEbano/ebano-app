@@ -83,7 +83,7 @@ function indexar() {
   PROD = {}; for (const p of (D && D.productos) || []) PROD[p.h] = p;
   for (const p of (D && D.pedidos) || []) { p.retiro = normFecha(p.retiro); p.fechaPedido = normFecha(p.fechaPedido); }
   for (const c of (D && D.cobros) || []) c.fecha = normFecha(c.fecha);
-  for (const g of (D && D.gastos) || []) g.fecha = normFecha(g.fecha);
+  for (const g of (D && D.gastos) || []) { g.fecha = normFecha(g.fecha); g.cuotas = Math.max(1, Math.round(Number(g.cuotas) || 1)); }
 }
 indexar();
 
@@ -610,8 +610,20 @@ function plataMes(M, k) {
     if (p.cobrado && enMes(p.fechaPedido)) ing += p.cobrado;
     for (const c of p.cobros) if (enMes(c.fecha)) ing += c.monto;
   }
-  const gastos = (D.gastos || []).filter(g => enMes(g.fecha));
+  const gastos = gastosDelMes(k);
   return { ing, gas: gastos.reduce((a, g) => a + g.monto, 0), gastos };
+}
+// Un gasto en cuotas cuenta una cuota por mes, desde el mes de la compra (decidido por Marco el 19/12/2026).
+const mesesEntre = (a, b) => { const [ya, ma] = a.split('-').map(Number), [yb, mb] = b.split('-').map(Number); return (yb - ya) * 12 + (mb - ma); };
+function gastosDelMes(k) {
+  const out = [];
+  for (const g of D.gastos || []) {
+    if (!esFecha(g.fecha)) continue;
+    const n = g.cuotas || 1, i = mesesEntre(g.fecha.slice(0, 7), k);
+    if (i < 0 || i >= n) continue;
+    out.push(n === 1 ? g : Object.assign({}, g, { total: g.monto, monto: g.monto / n, cuota: i + 1 }));
+  }
+  return out;
 }
 function vPlata(M) {
   const actual = hoy().slice(0, 7);
@@ -680,7 +692,7 @@ function vPlata(M) {
   </button>
   <section class="card">
     <h2 class="h2">Últimos gastos de ${nombreMes(UI.mes)}</h2>
-    ${ultimos.length ? ultimos.map(g => `<div class="dato"><span>${fCorta(g.fecha)} · ${esc(g.concepto)}<br><small class="chico">${esc(g.cat)} · ${esc(g.medio)}</small></span><span>${plata(g.monto)}</span></div>`).join('') : '<p class="chico">Todavía nada.</p>'}
+    ${ultimos.length ? ultimos.map(g => `<div class="dato"><span>${fCorta(g.fecha)} · ${esc(g.concepto)}<br><small class="chico">${esc(g.cat)} · ${esc(g.medio)}${g.cuotas > 1 ? ` · cuota ${g.cuota} de ${g.cuotas} (total ${plata(g.total)})` : ''}</small></span><span>${plata(g.monto)}</span></div>`).join('') : '<p class="chico">Todavía nada.</p>'}
   </section>`;
 }
 
@@ -831,10 +843,13 @@ function renderSheet(M) {
       <datalist id="conceptos">${conceptos.map(x => `<option value="${esc(x)}">`).join('')}</datalist>
       <span class="chico">Categoría</span>${chipsDe('cat', CATEGORIAS)}
       <span class="chico">Cómo se pagó</span>${chipsDe('medio', MEDIOS_GASTO)}
+      ${S.medio === 'Tarjeta' ? `<span class="chico">Cuotas</span>${chipsDe('cuotas', ['1', '3', '6', '9', '12'])}
+      <label class="campo">Otra cantidad de cuotas<input inputmode="numeric" data-sh="cuotas" value="${esc(['1', '3', '6', '9', '12'].includes(String(S.cuotas || '1')) ? '' : S.cuotas)}" placeholder="Ej.: 2"></label>
+      ${Number(S.cuotas) > 1 && numero(S.monto) > 0 ? `<p class="chico">Cada mes va a contar ${plata(numero(S.monto) / Number(S.cuotas))}, desde el mes de la compra.</p>` : ''}` : ''}
       <span class="chico">Comprobante</span>${chipsDe('comp', COMPROBANTES)}
       <label class="campo">Fecha<input type="date" data-sh="fecha" value="${esc(S.fecha)}" max="${hoy()}"></label>
       <label class="campo">Proveedor (optativo)<input data-sh="proveedor" value="${esc(S.proveedor || '')}"></label>
-      <label class="campo">Nota (optativa)<input data-sh="nota" value="${esc(S.nota || '')}" placeholder="Cuotas, dólares, lo que haga falta"></label>
+      <label class="campo">Nota (optativa)<input data-sh="nota" value="${esc(S.nota || '')}" placeholder="Dólares, lo que haga falta"></label>
       <button type="button" class="btn pri" data-act="guardarGasto">Guardar gasto</button>
       <p class="chico">Queda en la planilla con las mismas columnas que el formulario de gastos.</p>`);
   } else if (S.t === 'config') html = hoja('Conexión con la planilla', `
@@ -905,14 +920,16 @@ const ACC = {
   cobrar: d => { UI.sheet = { t: 'cobrar', f: Number(d.f), medio: 'Transferencia' }; render(); setTimeout(() => { const i = $('#c-monto'); if (i) i.select(); }, 50); },
   elegirCobro: () => { UI.sheet = { t: 'elegirCobro' }; render(); },
   mes: d => { UI.mes = d.v; render(); },
-  gasto: () => { if (!D) { ACC.config(); return; } UI.sheet = { t: 'gasto', cat: '', medio: 'Efectivo', comp: 'Sin comprobante', fecha: hoy() }; render(); setTimeout(() => { const i = $('#g-monto'); if (i) i.focus(); }, 50); },
+  gasto: () => { if (!D) { ACC.config(); return; } UI.sheet = { t: 'gasto', cat: '', medio: 'Efectivo', comp: 'Sin comprobante', fecha: hoy(), cuotas: '1' }; render(); setTimeout(() => { const i = $('#g-monto'); if (i) i.focus(); }, 50); },
   guardarGasto: async () => {
     const S = UI.sheet, monto = numero(S.monto);
     const falta = !(monto > 0) ? 'Poné el monto.' : !String(S.concepto || '').trim() ? 'Poné en qué se gastó.' : !S.cat ? 'Elegí la categoría.' : !esFecha(S.fecha) ? 'Elegí la fecha.' : '';
     if (falta) { toast(falta); return; }
-    const gasto = { monto, concepto: S.concepto.trim(), cat: S.cat, medio: S.medio, comp: S.comp, fecha: S.fecha, proveedor: String(S.proveedor || '').trim(), nota: String(S.nota || '').trim() };
+    const cuotas = S.medio === 'Tarjeta' ? Math.round(Number(S.cuotas) || 1) : 1;
+    if (cuotas < 1 || cuotas > 48) { toast('Revisá la cantidad de cuotas.'); return; }
+    const gasto = { monto, concepto: S.concepto.trim(), cat: S.cat, medio: S.medio, comp: S.comp, fecha: S.fecha, proveedor: String(S.proveedor || '').trim(), nota: String(S.nota || '').trim(), cuotas };
     const j = await enviar('gasto', { gasto });
-    if (j) { UI.sheet = null; UI.mes = S.fecha.slice(0, 7); render(); toast(`Gasto de ${plata(monto)} guardado en la planilla.`); }
+    if (j) { UI.sheet = null; UI.mes = S.fecha.slice(0, 7); render(); toast(`Gasto de ${plata(monto)}${cuotas > 1 ? ` en ${cuotas} cuotas de ${plata(monto / cuotas)}` : ''} guardado en la planilla.`); }
   },
   fecha: d => { const p = pedidoDe(d.f); UI.sheet = { t: 'fecha', f: p.fila, retiro: p.retiro >= hoy() ? p.retiro : '', bloque: p.bloque }; render(); },
   sh: d => { UI.sheet[d.campo] = d.v; render(); },
