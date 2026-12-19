@@ -510,6 +510,97 @@ function vPedidos(M) {
   <button type="button" class="fab" data-act="nuevo">${svg(MAS, 20)}Nuevo pedido</button>`;
 }
 
+/* ---------- Detalle del pedido para el cliente (remito) ----------
+   El mismo diseño que los remitos hechos a mano (Documentos/Remitos): imagen de 1080 × 1440 para WhatsApp. */
+const PERSONAS = { 10: '2 personas', 16: '6 a 8 personas', 20: '10 porciones', 22: '12 a 14 personas' }; // D-044, D-079
+const MESES_TXT = MESES;
+function lineasRemito(p) {
+  const desc = (h, pr) => {
+    if (!pr) return h;
+    const s = sab(pr.sabor).n;
+    if (pr.tipo !== 'tarta') return s === 'Caja surtida' ? 'Caja surtida' : `Porción de ${s.toLowerCase()}`;
+    return /navidad/i.test(s) ? 'Tarta de Navidad' : /cítrica/i.test(s) ? `Tarta ${s.toLowerCase()}` : `Tarta de ${s.toLowerCase()}`;
+  };
+  const items = p.items.filter(i => i.n > 0).map(i => {
+    const pr = PROD[i.h], lista = D.precios && typeof D.precios[i.h] === 'number' ? D.precios[i.h] : 0;
+    const com = pr && pr.tipo === 'tarta' && !/navidad/i.test(pr.sabor) && PRECIO_COMERCIO[pr.tam] ? PRECIO_COMERCIO[pr.tam] : lista;
+    return { nombre: desc(i.h, pr), n: i.n, tam: pr && pr.tipo === 'tarta' ? `${pr.tam} cm · ${PERSONAS[pr.tam] || ''}` : '—', lista, com, tarta: pr && pr.tipo === 'tarta' };
+  });
+  const sub = k => items.reduce((a, i) => a + i[k] * i.n, 0);
+  // Si el total coincide con precios de comercio (D-049), se muestran esos; si no, los de lista.
+  const k = p.total && sub('com') + p.envio === p.total && sub('com') !== sub('lista') ? 'com' : 'lista';
+  const lineas = items.map(i => Object.assign(i, { unit: i[k] }));
+  const subtotal = sub(k);
+  const descuento = p.tipo === 'Venta' ? Math.max(0, subtotal + p.envio - p.total) : 0;
+  const pct = /(\d+(?:[.,]\d+)?)\s*%/.exec(p.descuento || '');
+  return { lineas, subtotal, descuento, pctTxt: pct ? pct[1] + '%' : '', tartas: items.filter(i => i.tarta).reduce((a, i) => a + i.n, 0) };
+}
+let IMGS = null;
+const cargarImg = src => new Promise(r => { const i = new Image(); i.onload = () => r(i); i.onerror = () => r(null); i.src = src; });
+async function dibujarRemito(p) {
+  if (!IMGS) IMGS = { logo: await cargarImg('remito-logo.png'), iso: await cargarImg('remito-isotipo.png') };
+  await Promise.all(['300 30px', 'italic 300 30px', '400 30px', '600 30px'].map(f => document.fonts.load(`${f} "Josefin Sans"`).catch(() => { })));
+  const R = lineasRemito(p);
+  const W = 1080, H = 1440, X0 = 102, X1 = 978, AZ = '#667f99', LN = '#b7c3cf';
+  const cv = document.createElement('canvas'); cv.width = W; cv.height = H;
+  const c = cv.getContext('2d');
+  c.fillStyle = '#f4f4f4'; c.fillRect(0, 0, W, H);
+  const F = (peso, tam, esp = 0, ital = false) => { c.font = `${ital ? 'italic ' : ''}${peso} ${tam}px "Josefin Sans", sans-serif`; c.letterSpacing = esp + 'px'; c.fillStyle = AZ; };
+  const T = (txt, x, y, al = 'left', max) => {
+    c.textAlign = al;
+    if (max) { let s = parseFloat(c.font.match(/(\d+(?:\.\d+)?)px/)[1]); while (c.measureText(txt).width > max && s > 14) { s -= 1; c.font = c.font.replace(/\d+(?:\.\d+)?px/, s + 'px'); } }
+    // con letterSpacing, el texto alineado a la derecha queda corrido el último espacio
+    c.fillText(txt, al === 'right' ? x + parseFloat(c.letterSpacing || 0) : x, y);
+  };
+  const linea = (y, grosor = 1, color = LN) => { c.fillStyle = color; c.fillRect(X0, y, X1 - X0, grosor); };
+  const fechaLarga = s => esFecha(s) ? `${cap(DIAS_L[parse(s).getDay()])} ${Number(s.slice(8, 10))} de ${MESES_TXT[Number(s.slice(5, 7)) - 1]}` : '—';
+  const h = hoy();
+  // Encabezado
+  F(400, 15, 6); T('DETALLE DEL PEDIDO', X1, 111, 'right'); T(`${h.slice(8, 10)} · ${h.slice(5, 7)} · ${h.slice(0, 4)}`, X1, 140, 'right');
+  linea(170, 2, AZ);
+  if (IMGS.logo) { const r = Math.min(200 / IMGS.logo.width, 68 / IMGS.logo.height); c.drawImage(IMGS.logo, 84, 210 + (68 - IMGS.logo.height * r) / 2, IMGS.logo.width * r, IMGS.logo.height * r); }
+  F(400, 84, 5); T('Tartas', X0, 358);
+  F(300, 30, 2.4, true); T('cremosas, por encargo', X0, 410);
+  // Datos
+  linea(446); linea(560); c.fillStyle = LN; c.fillRect(540, 446, 1, 114);
+  F(400, 14, 5.6); T('CLIENTE', X0, 482); T('ENTREGA', 576, 482);
+  F(400, 28); T(p.cliente, X0, 528, 'left', 420); T(fechaLarga(p.retiro), 576, 528, 'left', 400);
+  // Tabla
+  const cols = { cant: 408, tam: 476, unit: 858, tot: X1 };
+  F(400, 15, 3); T('DETALLE', X0, 612); T('CANT.', cols.cant, 612, 'center'); T('TAMAÑO', cols.tam, 612); T('UNITARIO', cols.unit, 612, 'right'); T('TOTAL', cols.tot, 612, 'right');
+  linea(628, 2, AZ);
+  const filas = R.lineas.length, alto = filas > 8 ? Math.max(44, Math.floor(480 / filas)) : 60;
+  let y = 630;
+  for (const l of R.lineas) {
+    const b = y + alto / 2 + 9;
+    F(400, 23); T(l.nombre, X0, b, 'left', 254); T(String(l.n), cols.cant, b, 'center');
+    F(300, 23); T(l.tam, cols.tam, b, 'left', 250);
+    F(400, 23); T(l.unit ? plata(l.unit) : '—', cols.unit, b, 'right'); T(l.unit ? plata(l.unit * l.n) : '—', cols.tot, b, 'right');
+    y += alto; linea(y);
+  }
+  const fila = (lab, val) => { y += 42; F(400, 15, 6.7); T(lab, X0, y); F(400, 23); T(val, X1, y, 'right'); };
+  if (R.descuento || p.envio) fila('SUBTOTAL', plata(R.subtotal));
+  if (p.envio) fila('ENVÍO', plata(p.envio));
+  if (R.descuento) fila(`DESCUENTO${R.pctTxt ? ' ' + R.pctTxt : ''}`, '− ' + plata(R.descuento));
+  // Total
+  y += 26; c.fillStyle = '#e4e8ee'; c.fillRect(X0, y, X1 - X0, 150); c.fillStyle = AZ; c.fillRect(X0, y, X1 - X0, 3);
+  F(600, 44); T(String(R.tartas), X0 + 42, y + 112); const wN = c.measureText(String(R.tartas)).width;
+  F(300, 22, 1.8, true); T(R.tartas === 1 ? 'tarta' : 'tartas', X0 + 42 + wN + 12, y + 112);
+  F(400, 13, 5.2); T(p.tipo === 'Regalo' ? 'REGALO' : 'TOTAL FINAL', X1 - 42, y + 62, 'right');
+  F(600, 60); T(p.tipo === 'Regalo' ? 'Sin cargo' : plata(p.total), X1 - 42, y + 116, 'right');
+  y += 150;
+  const fila2 = (lab, val) => { y += 40; F(400, 15, 6.7); T(lab, X0, y); F(400, 23); T(val, X1, y, 'right'); };
+  if (p.tipo === 'Venta' && p.cobradoTot > 0) { fila2('PAGADO', plata(p.cobradoTot)); fila2('SALDO', p.saldo ? plata(p.saldo) : 'Pagado'); }
+  if (p.tipo === 'Venta' && p.saldo > 0) fila2('ALIAS DE TRANSFERENCIA', 'ebano.tartas');
+  // Pie
+  F(400, 24, 5.3); T('@ebano.tartas', X0, 1360);
+  // el arbolito se achica si el detalle viene largo, para no pisar las últimas filas
+  const altoIso = Math.max(50, Math.min(100, 1362 - (y + 18)));
+  if (IMGS.iso) { const r = Math.min(96 / IMGS.iso.width, altoIso / IMGS.iso.height); c.drawImage(IMGS.iso, X1 - IMGS.iso.width * r, 1362 - IMGS.iso.height * r, IMGS.iso.width * r, IMGS.iso.height * r); }
+  return cv;
+}
+const nombreRemito = p => `Detalle-pedido-${p.num}-${claveCliente(p.cliente).replace(/[^a-z0-9]+/g, '-')}.png`;
+
 /* ---------- Plata ---------- */
 // Ingresos = lo cobrado en el mes: el pago al encargar cuenta en el mes del pedido; cada saldo, en el mes del cobro.
 function plataMes(M, k) {
@@ -688,7 +779,16 @@ function renderSheet(M) {
   if (S.f && !p) { UI.sheet = null; el.innerHTML = ''; return; }
   let html = '';
   if (S.t === 'ver') html = hojaPedido(p);
-  else if (S.t === 'cliente') { const c = clientes(M).find(x => x.k === S.k); if (!c) { UI.sheet = null; el.innerHTML = ''; return; } html = hojaCliente(c); }
+  else if (S.t === 'remito') {
+    const R = lineasRemito(p), sinPrecio = R.lineas.some(l => !l.unit);
+    html = hoja(`Detalle para ${esc(p.cliente)}`, `
+      ${S.img ? `<img src="${S.img}" alt="Detalle del pedido #${p.num} con precios" style="width:100%;border-radius:12px;border:1px solid var(--linea)">` : '<p class="vacio">Armando la imagen…</p>'}
+      ${sinPrecio ? '<p class="aviso">Hay productos sin precio en la pestaña Precios: quedan con «—».</p>' : ''}
+      ${S.img ? `<button type="button" class="btn pri" data-act="compartirRemito">Compartir (WhatsApp)</button>
+      <button type="button" class="btn" data-act="bajarRemito">Guardar la imagen</button>` : ''}
+      <button type="button" class="btn" data-act="ver" data-f="${p.fila}">Volver al pedido</button>
+      <p class="chico">Precios de la pestaña Precios. Si el total del pedido es menor, la diferencia figura como descuento.</p>`);
+  } else if (S.t === 'cliente') { const c = clientes(M).find(x => x.k === S.k); if (!c) { UI.sheet = null; el.innerHTML = ''; return; } html = hojaCliente(c); }
   else if (S.t === 'cobrar') html = hoja(`Cobro del #${p.num}`, `
     <p class="chico">${esc(p.cliente)} · total ${plata(p.total)} · ya pagó ${plata(p.cobradoTot)}</p>
     <label class="campo">Monto<input id="c-monto" inputmode="numeric" data-sh="monto" value="${esc(S.monto ?? (p.saldo || ''))}" placeholder="$0" style="font-family:var(--serif);font-size:26px"></label>
@@ -750,7 +850,9 @@ function hojaPedido(p) {
   const lineas = p.items.map(i => `<div class="dato"><span><span class="dot" style="background:${colorItem(i.h)}"></span> ${esc(nombreItem(i.h))}</span><span>×${i.n}</span></div>`).join('');
   const cobros = p.cobros.map(c => `<div class="dato"><span>Cobro ${fCorta(c.fecha)} · ${esc(c.medio)}</span><span>${plata(c.monto)}</span></div>`).join('');
   const verCli = `<button type="button" class="btn" data-act="verCliente" data-v="${esc(claveCliente(p.cliente))}">Ver cliente</button>`;
+  const recien = UI.sheet && UI.sheet.nuevo;
   return hoja(`#${p.num} · ${esc(p.cliente)}`, `
+    ${recien && !p.cancelado ? `<div class="aviso" style="display:flex;flex-direction:column;gap:10px">Pedido guardado. ¿Le mandás el detalle con los precios?<button type="button" class="btn pri" data-act="remito" data-f="${p.fila}">Armar detalle para el cliente</button></div>` : ''}
     <div class="fila" style="flex-wrap:wrap">${pillCobro(p)}${p.entregado && !p.cancelado ? `<span class="pill ok">Entregado ${fCorta(p.entregado)}</span>` : ''}${p.tipo === 'Regalo' ? '' : ''}</div>
     <div>
       <div class="dato"><span>Entrega</span><span>${fDia(p.retiro)}${p.bloque ? ' · ' + esc(bloqueTxt(p.bloque)) : ''}</span></div>
@@ -769,6 +871,7 @@ function hojaPedido(p) {
       ${p.cancelado ? '' : p.entregado ? `<button type="button" class="btn" data-act="entregada" data-f="${p.fila}" data-v="no">Deshacer entregado</button>` : `<button type="button" class="btn" data-act="entregada" data-f="${p.fila}">Entregado</button>`}
       ${p.cancelado || p.entregado ? '' : `<button type="button" class="btn" data-act="fecha" data-f="${p.fila}">Cambiar fecha</button>`}
       ${p.tel ? `<a class="btn" href="${wa(p.tel)}" target="_blank" rel="noopener">WhatsApp</a>` : ''}
+      ${p.cancelado ? '' : `<button type="button" class="btn" data-act="remito" data-f="${p.fila}">Detalle para el cliente</button>`}
       <button type="button" class="btn" data-act="copiar" data-f="${p.fila}">Copiar detalle</button>
       ${p.cancelado ? '' : verCli}
       ${p.cancelado ? `<button type="button" class="btn" data-act="reactivar" data-f="${p.fila}">Volver a activar</button>` : p.entregado ? '' : `<button type="button" class="btn peligro" data-act="cancelar" data-f="${p.fila}">Cancelar pedido</button>`}
@@ -817,6 +920,19 @@ const ACC = {
   confirmarCancelar: () => { const p = pedidoDe(UI.sheet.f); UI.sheet = null; marcar([[p.num, 'cancelado', hoy()]]); toast(`Pedido #${p.num} cancelado.`); },
   reactivar: d => { const p = pedidoDe(d.f); marcar([[p.num, 'cancelado', '']]); toast(`Pedido #${p.num} activo de nuevo.`); },
   entregada: d => { const p = pedidoDe(d.f); const deshacer = d.v === 'no'; marcar([[p.num, 'entregado', deshacer ? 'no' : hoy()]]); if (!deshacer) toast(`#${p.num} entregado.${p.saldo > 0 ? ' Queda un saldo de ' + plata(p.saldo) + '.' : ''}`); },
+  remito: async d => {
+    const p = pedidoDe(d.f); UI.sheet = { t: 'remito', f: p.fila }; render();
+    try { const cv = await dibujarRemito(p); if (UI.sheet && UI.sheet.t === 'remito') { UI.sheet.img = cv.toDataURL('image/png'); render(); } }
+    catch (e) { toast('No se pudo armar el detalle.'); }
+  },
+  compartirRemito: async () => {
+    const S = UI.sheet, p = pedidoDe(S.f), nombre = nombreRemito(p);
+    const blob = await (await fetch(S.img)).blob(), file = new File([blob], nombre, { type: 'image/png' });
+    if (navigator.canShare && navigator.canShare({ files: [file] })) {
+      try { await navigator.share({ files: [file] }); } catch (e) { /* lo cerró sin compartir */ }
+    } else ACC.bajarRemito();
+  },
+  bajarRemito: () => { const S = UI.sheet, a = document.createElement('a'); a.href = S.img; a.download = nombreRemito(pedidoDe(S.f)); a.click(); },
   copiar: async d => { const p = pedidoDe(d.f); try { await navigator.clipboard.writeText(textoPedido(p)); toast('Detalle copiado: pegalo en WhatsApp.'); } catch (e) { toast('No se pudo copiar.'); } },
   todas: d => { const l = tareas(modelo()).filter(t => t.dia === UI.dia && t.paso === d.v && !t.hecho); marcar(l.map(t => [t.p.num, 'paso:' + t.paso + ':' + t.it.h, hoy()])); },
   moverBases: () => { UI.sheet = { t: 'moverBases' }; render(); },
@@ -863,7 +979,7 @@ const ACC = {
       nota: [NP.canal === 'Comercio' && NP.tipo === 'Venta' ? 'Comercio' : '', NP.nota.trim()].filter(Boolean).join('. ')
     };
     const j = await enviar('pedido', { pedido });
-    if (j) { NP = null; UI.tab = 'pedidos'; UI.filtro = 'proximos'; const p = modelo().filter(x => x.num === j.num).pop(); UI.sheet = p ? { t: 'ver', f: p.fila } : null; render(); toast(`Pedido #${j.num} guardado. Ya está en Producción y Entregas.`); }
+    if (j) { NP = null; UI.tab = 'pedidos'; UI.filtro = 'proximos'; const p = modelo().filter(x => x.num === j.num).pop(); UI.sheet = p ? { t: 'ver', f: p.fila, nuevo: true } : null; render(); toast(`Pedido #${j.num} guardado. Ya está en Producción y Entregas.`); }
   }
 };
 
