@@ -339,14 +339,49 @@ function vProduccion(M) {
 }
 const sab_ = s => sab(s).n;
 
-function vEntregas(M) {
-  const h = hoy(), A = activos(M);
-  const lista = A.filter(p => esFecha(p.retiro) && (!p.entregado || p.entregado === h || p.retiro >= h)).filter(p => p.retiro >= h || !p.entregado || p.entregado === h).sort(porBloque);
-  const atras = lista.filter(p => p.retiro < h && !p.entregado);
-  const grupos = {};
-  for (const p of lista) { if (p.retiro < h && !p.entregado) continue; const k = p.retiro < h ? h : p.retiro; (grupos[k] = grupos[k] || []).push(p); }
-  const total = lista.filter(p => !p.entregado).reduce((a, p) => a + p.saldo, 0);
-  const tarjeta = p => `<article class="card">
+const vistaEnt = () => `<div class="chips seg">${[['lista', 'Lista'], ['cal', 'Calendario']].map(([k, t]) =>
+  `<button type="button" class="chip ${UI.vistaEnt === k ? 'sel' : ''}" data-act="vistaEnt" data-v="${k}" aria-pressed="${UI.vistaEnt === k}">${t}</button>`).join('')}</div>`;
+
+// Calendario del mes: cuántas tartas se entregan cada día; tocás un día y abajo ves sus entregas.
+function vCalendario(M) {
+  const h = hoy(), A = activos(M).filter(p => esFecha(p.retiro));
+  if (!UI.calDia) UI.calDia = h;
+  if (!UI.calMes) UI.calMes = UI.calDia.slice(0, 7);
+  const k = UI.calMes, ini = parse(k + '-01'), corrida = (ini.getDay() + 6) % 7; // semana de lunes a domingo
+  const diasMes = new Date(ini.getFullYear(), ini.getMonth() + 1, 0).getDate();
+  const porDia = {};
+  for (const p of A) if (p.retiro.slice(0, 7) === k) (porDia[p.retiro] = porDia[p.retiro] || []).push(p);
+  let celdas = '';
+  for (let i = 0; i < corrida; i++) celdas += '<span></span>';
+  for (let n = 1; n <= diasMes; n++) {
+    const d = `${k}-${pad(n)}`, l = porDia[d] || [], t = l.reduce((a, p) => a + tartasDe(p), 0);
+    const colores = [...new Set(l.flatMap(p => p.items.filter(i => PROD[i.h] && PROD[i.h].tipo === 'tarta').map(i => colorItem(i.h))))].slice(0, 4);
+    const falta = l.some(p => !p.entregado);
+    celdas += `<button type="button" class="cd ${d === UI.calDia ? 'sel' : ''} ${d === h ? 'hoy' : ''} ${d < h ? 'pasado' : ''} ${parse(d).getDay() === 0 ? 'dom' : ''}" data-act="calDia" data-v="${d}" aria-pressed="${d === UI.calDia}" aria-label="${fDia(d)}: ${l.length ? `${t} ${t === 1 ? 'tarta' : 'tartas'}, ${l.length} ${l.length === 1 ? 'pedido' : 'pedidos'}` : 'sin entregas'}">
+      <b>${n}</b>${l.length ? `<span class="ct ${falta ? '' : 'ok'}">${t || l.length}</span><span class="pts">${colores.map(c => `<i style="background:${c}"></i>`).join('')}</span>` : ''}</button>`;
+  }
+  const delMes = Object.values(porDia).flat();
+  const tMes = delMes.reduce((a, p) => a + tartasDe(p), 0);
+  const sel = (A.filter(p => p.retiro === UI.calDia)).sort(porBloque);
+  const tSel = sel.reduce((a, p) => a + tartasDe(p), 0);
+  const nombre = `${cap(nombreMes(k))} ${k.slice(0, 4)}`;
+  return `
+  <section class="card cal">
+    <div class="fila entre">
+      <button type="button" class="btn icono" data-act="calMes" data-v="-1" aria-label="Mes anterior">${svg('<path d="M15 5l-7 7 7 7"/>', 20)}</button>
+      <div style="text-align:center"><h2 class="h2">${nombre}</h2><span class="chico">${tMes} ${tMes === 1 ? 'tarta' : 'tartas'} · ${delMes.length} ${delMes.length === 1 ? 'pedido' : 'pedidos'}</span></div>
+      <button type="button" class="btn icono" data-act="calMes" data-v="1" aria-label="Mes siguiente">${svg('<path d="M9 5l7 7-7 7"/>', 20)}</button>
+    </div>
+    <div class="cg" aria-hidden="true">${['L', 'M', 'M', 'J', 'V', 'S', 'D'].map(x => `<span class="cab">${x}</span>`).join('')}</div>
+    <div class="cg">${celdas}</div>
+    ${k !== h.slice(0, 7) || UI.calDia !== h ? `<button type="button" class="btn chico-b" data-act="calHoy">Volver a hoy</button>` : ''}
+  </section>
+  <div class="fila entre"><h2 class="h2">${cap(DIAS_L[parse(UI.calDia).getDay()])} ${fCorta(UI.calDia)}</h2><span class="chico">${sel.length ? `${tSel} ${tSel === 1 ? 'tarta' : 'tartas'}` : ''}</span></div>
+  ${sel.length ? sel.map(p => tarjetaEnt(p)).join('') : '<div class="card"><p class="vacio">No hay entregas este día.</p></div>'}
+  ${UI.calDia >= h ? `<button type="button" class="btn" data-act="nuevoDia" data-v="${UI.calDia}">${svg(MAS, 20)}Nuevo pedido para el ${fDia(UI.calDia)}</button>` : ''}`;
+}
+
+const tarjetaEnt = p => `<article class="card">
     <div class="fila entre"><span class="eti">${esc(bloqueTxt(p.bloque) || 'Sin horario')} · ${esc(MODO_CORTO[p.modalidad] || p.modalidad)}</span>${p.entregado ? '<span class="pill ok">Entregada</span>' : pillCobro(p)}</div>
     <button type="button" class="fila" style="border:0;background:none;padding:0;text-align:left" data-act="ver" data-f="${p.fila}"><h3 style="font-size:18px">#${p.num} · ${esc(p.cliente)}</h3></button>
     <div class="tartas">${p.items.map(chipTarta).join('')}</div>
@@ -356,14 +391,100 @@ function vEntregas(M) {
       ${p.entregado ? `<button type="button" class="btn chico-b" data-act="entregada" data-f="${p.fila}" data-v="no">Deshacer entregada</button>` : `<button type="button" class="btn chico-b" data-act="entregada" data-f="${p.fila}">Entregada</button>`}
       ${p.tel ? `<a class="btn chico-b" href="${wa(p.tel)}" target="_blank" rel="noopener">WhatsApp</a>` : ''}
     </div></article>`;
+
+function vEntregas(M) {
+  if (UI.vistaEnt === 'cal') return `<div><h1 class="titulo">Entregas</h1><p class="bajada">El mes de un vistazo.</p></div>${vistaEnt()}${vCalendario(M)}`;
+  const h = hoy(), A = activos(M);
+  const lista = A.filter(p => esFecha(p.retiro) && (!p.entregado || p.entregado === h || p.retiro >= h)).filter(p => p.retiro >= h || !p.entregado || p.entregado === h).sort(porBloque);
+  const atras = lista.filter(p => p.retiro < h && !p.entregado);
+  const grupos = {};
+  for (const p of lista) { if (p.retiro < h && !p.entregado) continue; const k = p.retiro < h ? h : p.retiro; (grupos[k] = grupos[k] || []).push(p); }
+  const total = lista.filter(p => !p.entregado).reduce((a, p) => a + p.saldo, 0);
+  const tarjeta = p => tarjetaEnt(p);
   const dias = Object.keys(grupos).sort();
   return `
   <div><h1 class="titulo">Entregas</h1><p class="bajada">${total ? `Por cobrar al entregar: <b>${plata(total)}</b>` : 'Todo lo que se entrega, por día.'}</p></div>
+  ${vistaEnt()}
   ${atras.length ? `<h2 class="h2">Pasadas sin marcar</h2>${atras.map(tarjeta).join('')}` : ''}
   ${dias.length ? dias.map(d => `<h2 class="h2">${fRel(d)}${diasEntre(h, d) < 2 ? ' · ' + fDia(d) : ''}</h2>${grupos[d].map(tarjeta).join('')}`).join('') : (atras.length ? '' : '<div class="card"><p class="vacio">No hay entregas pendientes.</p></div>')}`;
 }
 
+/* ---------- Clientes ----------
+   Salen de los pedidos: se agrupan por nombre (sin mayúsculas, acentos ni espacios de más).
+   Dos personas con el mismo nombre quedan juntas; un mismo cliente escrito distinto queda separado. */
+const claveCliente = n => String(n || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
+function clientes(M) {
+  const C = {};
+  for (const p of M) {
+    if (p.cancelado) continue;
+    const k = claveCliente(p.cliente); if (!k) continue;
+    const c = C[k] = C[k] || { k, nombre: p.cliente.trim(), tel: '', pedidos: [], gastado: 0, tartas: 0, porciones: 0, saldo: 0, regalos: 0, sabores: {}, tam: {}, primero: '', ultimo: '' };
+    c.pedidos.push(p);
+    if (p.tel) c.tel = p.tel;
+    if (p.tipo === 'Venta') c.gastado += p.total; else c.regalos++;
+    c.saldo += p.saldo;
+    for (const it of p.items) {
+      const pr = PROD[it.h]; if (!pr) continue;
+      if (pr.tipo !== 'tarta') { c.porciones += it.n; continue; }
+      c.tartas += it.n;
+      const s = sab(pr.sabor); c.sabores[s.n] = c.sabores[s.n] || { n: 0, c: s.c }; c.sabores[s.n].n += it.n;
+      c.tam[pr.tam] = (c.tam[pr.tam] || 0) + it.n;
+    }
+    const f = esFecha(p.retiro) ? p.retiro : p.fechaPedido;
+    if (esFecha(f)) { if (!c.primero || f < c.primero) c.primero = f; if (!c.ultimo || f > c.ultimo) { c.ultimo = f; c.nombre = p.cliente.trim(); } }
+  }
+  return Object.values(C);
+}
+const favorito = c => Object.entries(c.sabores).sort((a, b) => b[1].n - a[1].n)[0];
+const ORDEN_CLI = [['gastado', 'Más compraron'], ['pedidos', 'Más pedidos'], ['recientes', 'Recientes'], ['az', 'A-Z']];
+function vClientes(M) {
+  const q = claveCliente(UI.buscar), todos = clientes(M);
+  let l = todos.filter(c => !q || c.k.includes(q) || (c.tel && c.tel.includes(q)));
+  const o = UI.ordenCli || 'gastado';
+  l.sort(o === 'pedidos' ? (a, b) => b.pedidos.length - a.pedidos.length || b.gastado - a.gastado
+    : o === 'recientes' ? (a, b) => b.ultimo.localeCompare(a.ultimo)
+    : o === 'az' ? (a, b) => a.k.localeCompare(b.k) : (a, b) => b.gastado - a.gastado);
+  const repiten = todos.filter(c => c.pedidos.length > 1).length;
+  const mostrar = l.slice(0, 100);
+  return `
+  <input class="buscar" type="search" placeholder="Buscar cliente por nombre o teléfono" value="${esc(UI.buscar)}" data-campo="buscar" aria-label="Buscar cliente">
+  <p class="chico">${todos.length} clientes · ${repiten} ${repiten === 1 ? 'volvió' : 'volvieron'} a pedir</p>
+  <div class="chips">${ORDEN_CLI.map(([k, t]) => `<button type="button" class="chip ${o === k ? 'sel' : ''}" data-act="ordenCli" data-v="${k}" aria-pressed="${o === k}">${t}</button>`).join('')}</div>
+  <div style="display:flex;flex-direction:column;gap:10px">${mostrar.length ? mostrar.map(c => { const fav = favorito(c); return `<button type="button" class="ped" data-act="verCliente" data-v="${esc(c.k)}">
+    <div class="fila entre"><h3>${esc(c.nombre)}</h3><b>${plata(c.gastado)}</b></div>
+    <p class="chico">${c.pedidos.length} ${c.pedidos.length === 1 ? 'pedido' : 'pedidos'} · ${c.tartas} ${c.tartas === 1 ? 'tarta' : 'tartas'}${c.ultimo ? ' · último ' + fCorta(c.ultimo) + '/' + c.ultimo.slice(2, 4) : ''}</p>
+    ${fav ? `<p class="chico fila" style="gap:7px"><span class="dot" style="background:${fav[1].c}"></span>Prefiere ${esc(fav[0])}${c.saldo > 0 ? ` · <span style="color:var(--roj-t)">debe ${plata(c.saldo)}</span>` : ''}</p>` : ''}</button>`; }).join('') : '<div class="card"><p class="vacio">No hay clientes con esa búsqueda.</p></div>'}</div>
+  ${l.length > mostrar.length ? `<p class="chico" style="text-align:center">Se muestran ${mostrar.length}. Buscá por nombre para ver otros.</p>` : ''}`;
+}
+function hojaCliente(c) {
+  const sabores = Object.entries(c.sabores).sort((a, b) => b[1].n - a[1].n), maxS = Math.max(1, ...sabores.map(s => s[1].n));
+  const tams = Object.entries(c.tam).sort((a, b) => a[0] - b[0]);
+  const peds = c.pedidos.slice().sort((a, b) => porBloque(b, a));
+  const ventas = c.pedidos.filter(p => p.tipo === 'Venta').length;
+  return hoja(esc(c.nombre), `
+    <div class="rapidos" style="grid-template-columns:1fr 1fr 1fr">
+      <div><span class="chico">Compró</span><b class="monto">${plata(c.gastado)}</b></div>
+      <div><span class="chico">Pedidos</span><b class="monto">${c.pedidos.length}</b></div>
+      <div><span class="chico">Tartas</span><b class="monto">${c.tartas}</b></div>
+    </div>
+    <div>
+      ${ventas ? `<div class="dato"><span>Gasto promedio por pedido</span><span>${plata(Math.round(c.gastado / ventas))}</span></div>` : ''}
+      ${c.primero ? `<div class="dato"><span>Cliente desde</span><span>${fCorta(c.primero)}/${c.primero.slice(0, 4)}</span></div>` : ''}
+      ${c.regalos ? `<div class="dato"><span>Regalos</span><span>${c.regalos}</span></div>` : ''}
+      ${c.porciones ? `<div class="dato"><span>Porciones</span><span>${c.porciones}</span></div>` : ''}
+      ${c.saldo > 0 ? `<div class="dato"><span>Debe</span><span>${plata(c.saldo)}</span></div>` : ''}
+      ${tams.length ? `<div class="dato"><span>Tamaños</span><span>${tams.map(([t, n]) => `${n} de ${t} cm`).join(' · ')}</span></div>` : ''}
+    </div>
+    ${sabores.length ? `<h3 class="h2">Sabores</h3>${sabores.map(([n, s]) => `<div class="barra-h"><div class="fila entre"><b class="fila" style="gap:8px"><span class="dot" style="background:${s.c}"></span>${esc(n)}</b><span>${s.n}</span></div><div class="pista"><span style="width:${Math.round(s.n / maxS * 100)}%;background:${s.c}"></span></div></div>`).join('')}` : ''}
+    <h3 class="h2">Pedidos</h3>
+    ${peds.map(p => `<button type="button" class="dato" style="border-left:0;border-right:0;border-top:0;background:none;width:100%;text-align:left" data-act="ver" data-f="${p.fila}"><span>#${p.num} · ${fCorta(p.retiro)}/${String(p.retiro).slice(2, 4)}<br><small class="chico">${p.items.map(i => esc(nombreItem(i.h)) + (i.n > 1 ? ' ×' + i.n : '')).join(', ')}</small></span><span>${p.tipo === 'Venta' ? plata(p.total) : 'Regalo'}</span></button>`).join('')}
+    ${c.tel ? `<a class="btn" href="${wa(c.tel)}" target="_blank" rel="noopener">WhatsApp</a>` : ''}`);
+}
+
 function vPedidos(M) {
+  const tabs = `<div class="chips seg">${[['pedidos', 'Pedidos'], ['clientes', 'Clientes']].map(([k, t]) =>
+    `<button type="button" class="chip ${(UI.pedVista || 'pedidos') === k ? 'sel' : ''}" data-act="pedVista" data-v="${k}" aria-pressed="${(UI.pedVista || 'pedidos') === k}">${t}</button>`).join('')}</div>`;
+  if (UI.pedVista === 'clientes') return `<div><h1 class="titulo">Clientes</h1></div>${tabs}${vClientes(M)}`;
   const h = hoy(), q = UI.buscar.trim().toLowerCase();
   const filtros = [['proximos', 'Próximos'], ['cobrar', 'Por cobrar'], ['entregados', 'Entregados'], ['todos', 'Todos']];
   let l = M.filter(p => {
@@ -377,6 +498,7 @@ function vPedidos(M) {
   const mostrar = l.slice(0, 80);
   return `
   <div><h1 class="titulo">Pedidos</h1></div>
+  ${tabs}
   <input class="buscar" type="search" placeholder="Buscar por nombre o número" value="${esc(UI.buscar)}" data-campo="buscar" aria-label="Buscar pedido">
   <div class="chips">${filtros.map(([k, t]) => `<button type="button" class="chip ${UI.filtro === k ? 'sel' : ''}" data-act="filtro" data-v="${k}" aria-pressed="${UI.filtro === k}">${t}</button>`).join('')}</div>
   ${UI.filtro === 'cobrar' && l.length ? `<p class="chico">Total por cobrar: <b>${plata(l.reduce((a, p) => a + p.saldo, 0))}</b></p>` : ''}
@@ -566,6 +688,7 @@ function renderSheet(M) {
   if (S.f && !p) { UI.sheet = null; el.innerHTML = ''; return; }
   let html = '';
   if (S.t === 'ver') html = hojaPedido(p);
+  else if (S.t === 'cliente') { const c = clientes(M).find(x => x.k === S.k); if (!c) { UI.sheet = null; el.innerHTML = ''; return; } html = hojaCliente(c); }
   else if (S.t === 'cobrar') html = hoja(`Cobro del #${p.num}`, `
     <p class="chico">${esc(p.cliente)} · total ${plata(p.total)} · ya pagó ${plata(p.cobradoTot)}</p>
     <label class="campo">Monto<input id="c-monto" inputmode="numeric" data-sh="monto" value="${esc(S.monto ?? (p.saldo || ''))}" placeholder="$0" style="font-family:var(--serif);font-size:26px"></label>
@@ -626,6 +749,7 @@ function renderSheet(M) {
 function hojaPedido(p) {
   const lineas = p.items.map(i => `<div class="dato"><span><span class="dot" style="background:${colorItem(i.h)}"></span> ${esc(nombreItem(i.h))}</span><span>×${i.n}</span></div>`).join('');
   const cobros = p.cobros.map(c => `<div class="dato"><span>Cobro ${fCorta(c.fecha)} · ${esc(c.medio)}</span><span>${plata(c.monto)}</span></div>`).join('');
+  const verCli = `<button type="button" class="btn" data-act="verCliente" data-v="${esc(claveCliente(p.cliente))}">Ver cliente</button>`;
   return hoja(`#${p.num} · ${esc(p.cliente)}`, `
     <div class="fila" style="flex-wrap:wrap">${pillCobro(p)}${p.entregado && !p.cancelado ? `<span class="pill ok">Entregado ${fCorta(p.entregado)}</span>` : ''}${p.tipo === 'Regalo' ? '' : ''}</div>
     <div>
@@ -646,6 +770,7 @@ function hojaPedido(p) {
       ${p.cancelado || p.entregado ? '' : `<button type="button" class="btn" data-act="fecha" data-f="${p.fila}">Cambiar fecha</button>`}
       ${p.tel ? `<a class="btn" href="${wa(p.tel)}" target="_blank" rel="noopener">WhatsApp</a>` : ''}
       <button type="button" class="btn" data-act="copiar" data-f="${p.fila}">Copiar detalle</button>
+      ${p.cancelado ? '' : verCli}
       ${p.cancelado ? `<button type="button" class="btn" data-act="reactivar" data-f="${p.fila}">Volver a activar</button>` : p.entregado ? '' : `<button type="button" class="btn peligro" data-act="cancelar" data-f="${p.fila}">Cancelar pedido</button>`}
     </div>`);
 }
@@ -661,6 +786,14 @@ const ACC = {
   tab: d => { UI.tab = d.v; UI.sheet = null; window.scrollTo(0, 0); render(); window.scrollTo(0, 0); },
   irDia: d => { UI.dia = d.v; ACC.tab({ v: 'produccion' }); },
   dia: d => { UI.dia = d.v; render(); },
+  vistaEnt: d => { UI.vistaEnt = d.v; render(); },
+  calDia: d => { UI.calDia = d.v; render(); },
+  calMes: d => { UI.calMes = sumarMes(UI.calMes, Number(d.v)); render(); },
+  calHoy: () => { UI.calDia = hoy(); UI.calMes = UI.calDia.slice(0, 7); render(); },
+  nuevoDia: d => { NP = NP || npNuevo(); NP.retiro = d.v; ACC.nuevo(); },
+  pedVista: d => { UI.pedVista = d.v; UI.buscar = ''; render(); },
+  ordenCli: d => { UI.ordenCli = d.v; render(); },
+  verCliente: d => { UI.sheet = { t: 'cliente', k: d.v }; render(); },
   filtro: d => { UI.filtro = d.v; if (UI.tab !== 'pedidos') ACC.tab({ v: 'pedidos' }); else render(); },
   refrescar: () => sincronizar(),
   config: () => { UI.sheet = { t: 'config' }; render(); },

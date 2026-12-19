@@ -38,6 +38,26 @@ main { padding: 6px 18px calc(110px + env(safe-area-inset-bottom)); display: fle
 .rapidos .btn { padding: 0 10px; white-space: nowrap; font-size: 15px; gap: 6px; }
 .rapidos.tres { grid-template-columns: 1fr 1fr 1fr; }
 
+/* Selector de vista (Lista / Calendario, Pedidos / Clientes) */
+.chips.seg { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 4px; background: #e9edf1; border-radius: 999px; }
+.chips.seg .chip { border: 0; background: transparent; min-height: 38px; }
+.chips.seg .chip.sel { background: #fff; color: var(--tinta); box-shadow: 0 1px 3px rgba(61, 80, 104, .18); }
+
+/* Calendario */
+.btn.icono { min-height: 44px; width: 44px; padding: 0; border-radius: 14px; }
+.cg { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; }
+.cg .cab { text-align: center; font-size: 12px; font-weight: 700; color: var(--gris); }
+.cd { aspect-ratio: 1 / 1.15; min-width: 0; border: 1px solid transparent; border-radius: 12px; background: #f6f7f9; display: flex; flex-direction: column; align-items: center; justify-content: flex-start; gap: 2px; padding: 5px 2px 3px; font-family: inherit; color: var(--tinta); }
+.cd b { font-size: 14px; }
+.cd.dom { background: transparent; }
+.cd.pasado { opacity: .55; }
+.cd.hoy { border-color: var(--azul); }
+.cd.sel { background: var(--boton); color: #fff; opacity: 1; }
+.cd .ct { font-size: 11px; font-weight: 700; background: #fff; color: var(--tinta); border-radius: 999px; padding: 1px 7px 0; }
+.cd .ct.ok { background: #e3efe6; color: #2f6b45; }
+.cd .pts { display: flex; gap: 2px; }
+.cd .pts i { width: 6px; height: 6px; border-radius: 50%; }
+
 /* Plata */
 .leyenda { display: flex; align-items: center; gap: 7px; font-size: 14px; font-weight: 600; color: var(--gris); }
 .leyenda span { width: 10px; height: 10px; border-radius: 3px; }
