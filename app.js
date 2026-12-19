@@ -60,7 +60,23 @@ let PROD = {};
 const UI = { tab: 'inicio', dia: hoy(), filtro: 'proximos', buscar: '', sheet: null };
 let NP = null; // pedido nuevo en curso
 
-function indexar() { PROD = {}; for (const p of (D && D.productos) || []) PROD[p.h] = p; }
+// Pasa cualquier fecha que mande la planilla (AAAA-MM-DD, DD/MM/AAAA, ISO o texto de fecha) a AAAA-MM-DD.
+function normFecha(s) {
+  if (s == null || s === '') return '';
+  s = String(s).trim();
+  if (esFecha(s)) return s;
+  let m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})/.exec(s);
+  if (m) return `${m[3]}-${pad(m[2])}-${pad(m[1])}`;
+  const d = new Date(s.replace(/\s*\(.*\)\s*$/, ''));
+  if (!isNaN(d)) return iso(d);
+  m = /^(\d{4}-\d{2}-\d{2})/.exec(s);
+  return m ? m[1] : '';
+}
+function indexar() {
+  PROD = {}; for (const p of (D && D.productos) || []) PROD[p.h] = p;
+  for (const p of (D && D.pedidos) || []) { p.retiro = normFecha(p.retiro); p.fechaPedido = normFecha(p.fechaPedido); }
+  for (const c of (D && D.cobros) || []) c.fecha = normFecha(c.fecha);
+}
 indexar();
 
 const nombreItem = h => { const p = PROD[h]; if (!p) return h; const s = sab(p.sabor); return p.tipo === 'tarta' ? `${s.n} ${p.tam}` : (s.n === 'Caja surtida' ? 'Caja surtida' : `Porción ${s.n}`); };
