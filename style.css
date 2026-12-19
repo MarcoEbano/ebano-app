@@ -36,6 +36,29 @@ main { padding: 6px 18px calc(110px + env(safe-area-inset-bottom)); display: fle
 
 .rapidos { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .rapidos .btn { padding: 0 10px; white-space: nowrap; font-size: 15px; gap: 6px; }
+.rapidos.tres { grid-template-columns: 1fr 1fr 1fr; }
+
+/* Plata */
+.leyenda { display: flex; align-items: center; gap: 7px; font-size: 14px; font-weight: 600; color: var(--gris); }
+.leyenda span { width: 10px; height: 10px; border-radius: 3px; }
+.monto { display: block; font-size: 19px; margin-top: 4px; }
+.graf { display: grid; grid-template-columns: 52px 1fr; grid-template-rows: 150px auto; column-gap: 6px; row-gap: 6px; }
+.graf .ejes { position: relative; }
+.graf .ejes span { position: absolute; right: 0; transform: translateY(50%); font-size: 11px; font-weight: 600; color: var(--gris); white-space: nowrap; }
+.graf .zona { position: relative; }
+.graf .zona i { position: absolute; left: 0; right: 0; height: 1px; background: #eef1f4; }
+.graf .zona i:first-child { background: #c9d1da; }
+.graf .cols { position: absolute; inset: 0; display: flex; }
+.graf .col { flex: 1; display: flex; align-items: flex-end; justify-content: center; gap: 2px; border: 0; padding: 0; background: transparent; border-radius: 10px 10px 0 0; }
+.graf .col.sel { background: #f1f4f7; }
+.graf .b { width: 40%; max-width: 20px; border-radius: 4px 4px 0 0; }
+.graf .meses { grid-column: 2; display: flex; }
+.graf .meses span { flex: 1; display: flex; flex-direction: column; align-items: center; font-size: 13px; font-weight: 600; }
+.graf .meses span.sel { font-weight: 700; }
+.graf .meses small { font-size: 11px; color: var(--gris); font-weight: 600; white-space: nowrap; }
+.barra-h { display: flex; flex-direction: column; gap: 7px; font-size: 15px; }
+.pista { height: 8px; border-radius: 4px; background: #eef1f4; overflow: hidden; }
+.pista span { display: block; height: 100%; border-radius: 4px; }
 .btn { min-height: 50px; border-radius: 16px; border: 1px solid var(--borde); background: #fff; font-weight: 700; font-size: 16px; display: inline-flex; align-items: center; justify-content: center; gap: 8px; padding: 0 16px; text-decoration: none; color: var(--tinta); }
 .btn.pri { background: var(--boton); border-color: var(--boton); color: #fff; }
 .btn.peligro { color: var(--roj-t); border-color: #e9c3c6; }
@@ -120,7 +143,7 @@ main { padding: 6px 18px calc(110px + env(safe-area-inset-bottom)); display: fle
 nav#nav { position: fixed; left: 0; right: 0; bottom: 0; z-index: 6; background: #fff; border-top: 1px solid var(--linea); padding: 8px 6px calc(8px + env(safe-area-inset-bottom)); }
 nav#nav:empty { display: none; }
 nav#nav > div { max-width: 520px; margin: 0 auto; display: flex; justify-content: space-around; }
-nav#nav button { display: flex; flex-direction: column; align-items: center; gap: 3px; width: 80px; border: 0; background: none; font-size: 12px; font-weight: 600; color: var(--gris); padding: 0; }
+nav#nav button { display: flex; flex-direction: column; align-items: center; gap: 3px; flex: 1; max-width: 90px; min-width: 0; border: 0; background: none; font-size: 12px; font-weight: 600; color: var(--gris); padding: 0; }
 nav#nav button span { display: flex; align-items: center; justify-content: center; width: 56px; height: 32px; border-radius: 16px; }
 nav#nav button.sel { color: var(--tinta); font-weight: 700; }
 nav#nav button.sel span { background: var(--suave); }

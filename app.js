@@ -57,7 +57,14 @@ let CONF = leerLS(K_CONF, {});
 let D = leerLS(K_DATOS, null);
 let COLA = leerLS(K_COLA, []); // cambios chicos (pasos, entregado...) que todavía no llegaron a la planilla
 let PROD = {};
-const UI = { tab: 'inicio', dia: hoy(), filtro: 'proximos', buscar: '', sheet: null };
+const UI = { tab: 'inicio', dia: hoy(), filtro: 'proximos', buscar: '', sheet: null, mes: hoy().slice(0, 7) };
+// Las mismas opciones que el formulario de gastos y la pestaña Resumen.
+const CATEGORIAS = ['Materia prima', 'Packaging', 'Equipamiento y utensilios', 'Combustible y envíos', 'Marketing y redes', 'Servicios y suscripciones', 'Otros'];
+const MEDIOS_GASTO = ['Efectivo', 'Transferencia', 'Tarjeta', 'MercadoPago'];
+const COMPROBANTES = ['Sin comprobante', 'Ticket', 'Factura'];
+const MESES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
+const sumarMes = (k, n) => { let [y, m] = k.split('-').map(Number); m += n; while (m > 12) { m -= 12; y++; } while (m < 1) { m += 12; y--; } return `${y}-${pad(m)}`; };
+const nombreMes = k => MESES[Number(k.slice(5, 7)) - 1];
 let NP = null; // pedido nuevo en curso
 
 // Pasa cualquier fecha que mande la planilla (AAAA-MM-DD, DD/MM/AAAA, ISO o texto de fecha) a AAAA-MM-DD.
@@ -76,6 +83,7 @@ function indexar() {
   PROD = {}; for (const p of (D && D.productos) || []) PROD[p.h] = p;
   for (const p of (D && D.pedidos) || []) { p.retiro = normFecha(p.retiro); p.fechaPedido = normFecha(p.fechaPedido); }
   for (const c of (D && D.cobros) || []) c.fecha = normFecha(c.fecha);
+  for (const g of (D && D.gastos) || []) g.fecha = normFecha(g.fecha);
 }
 indexar();
 
@@ -177,9 +185,15 @@ async function sincronizar() {
   }
 }
 // Cambio chico: se ve al instante y se sube a la planilla apenas se pueda.
+// Deja un solo cambio por dato (el último): tachar y destachar antes de que suba manda solo lo final.
+function compactarCola() {
+  const visto = new Set(), out = [];
+  for (let i = COLA.length - 1; i >= 0; i--) { const k = COLA[i].pedido + '|' + COLA[i].dato; if (!visto.has(k)) { visto.add(k); out.unshift(COLA[i]); } }
+  COLA = out; guardarLS(K_COLA, COLA);
+}
 function marcar(lista) {
   for (const x of lista) COLA.push({ pedido: String(x[0]), dato: x[1], valor: String(x[2] ?? '') });
-  guardarLS(K_COLA, COLA); render();
+  compactarCola(); render();
   clearTimeout(timer); timer = setTimeout(sincronizar, 700);
 }
 // Cambio que necesita la planilla (pedido nuevo, cobro, cambio de fecha): espera la respuesta.
@@ -204,8 +218,10 @@ const ICONOS = {
   inicio: '<path d="M4 10.5 12 4l8 6.5V20h-5v-6H9v6H4z"/>',
   produccion: '<path d="M3 11h18a9 7 0 0 1-18 0z"/><path d="M9 7.5c0-1.4 1-2 1-3.5M14 7.5c0-1.4 1-2 1-3.5"/>',
   entregas: '<path d="M3 7.5 12 3l9 4.5v9L12 21l-9-4.5z"/><path d="M3 7.5 12 12l9-4.5M12 12v9"/>',
-  pedidos: '<path d="M6 3h12v18l-3-2-3 2-3-2-3 2z"/><path d="M9 8h6M9 12h6"/>'
+  pedidos: '<path d="M6 3h12v18l-3-2-3 2-3-2-3 2z"/><path d="M9 8h6M9 12h6"/>',
+  plata: '<path d="M4 20h16"/><path d="M7 16v-5M12 16V6M17 16v-8"/>'
 };
+const BAJA = '<path d="M12 4v11M7 10l5 5 5-5M5 20h14"/>', SUBE = '<path d="M12 15V4M7 9l5-5 5 5M5 20h14"/>';
 const svg = (d, s = 22) => `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
 const MAS = '<path d="M12 5v14M5 12h14"/>';
 const X = '<path d="M6 6l12 12M18 6 6 18"/>';
@@ -221,9 +237,9 @@ const wa = tel => { let d = String(tel || '').replace(/\D/g, ''); if (!d) return
 function render() {
   const M = modelo();
   const main = $('#main'), y = window.scrollY;
-  const v = { inicio: vInicio, produccion: vProduccion, entregas: vEntregas, pedidos: vPedidos, nuevo: vNuevo }[UI.tab] || vInicio;
+  const v = { inicio: vInicio, produccion: vProduccion, entregas: vEntregas, pedidos: vPedidos, plata: vPlata, nuevo: vNuevo }[UI.tab] || vInicio;
   main.innerHTML = !D && UI.tab !== 'nuevo' ? vSinDatos() : v(M);
-  $('#nav').innerHTML = UI.tab === 'nuevo' ? '' : `<div>${[['inicio', 'Inicio'], ['produccion', 'Producción'], ['entregas', 'Entregas'], ['pedidos', 'Pedidos']].map(([k, t]) =>
+  $('#nav').innerHTML = UI.tab === 'nuevo' ? '' : `<div>${[['inicio', 'Inicio'], ['produccion', 'Producción'], ['entregas', 'Entregas'], ['pedidos', 'Pedidos'], ['plata', 'Plata']].map(([k, t]) =>
     `<button type="button" data-act="tab" data-v="${k}" class="${UI.tab === k ? 'sel' : ''}" ${UI.tab === k ? 'aria-current="page"' : ''}><span>${svg(ICONOS[k])}</span>${t}</button>`).join('')}</div>`;
   $('#barra').innerHTML = UI.tab === 'nuevo' ? barraNuevo() : '';
   renderSheet(M);
@@ -253,9 +269,10 @@ function vInicio(M) {
   const resumenPasos = PASOS.map(ps => { const l = T.filter(t => t.paso === ps.id); return l.length ? `<div class="fila entre"><span>${ps.t}</span><span class="pill ${l.every(t => t.hecho) ? 'ok' : ''}">${l.filter(t => t.hecho).length} de ${l.length}</span></div>` : ''; }).join('');
   return `
   <div><h1 class="titulo">${saludo}, Marco</h1><p class="bajada">${cap(DIAS_L[new Date().getDay()])} ${fCorta(h)}</p></div>
-  <div class="rapidos">
-    <button type="button" class="btn pri" data-act="nuevo">${svg(MAS, 20)}Nuevo pedido</button>
-    <button type="button" class="btn" data-act="elegirCobro">${svg('<path d="M12 4v11M7 10l5 5 5-5M5 20h14"/>', 20)}Cargar cobro</button>
+  <div class="rapidos tres">
+    <button type="button" class="btn pri" data-act="nuevo">${svg(MAS, 20)}Pedido</button>
+    <button type="button" class="btn" data-act="elegirCobro">${svg(BAJA, 20)}Cobro</button>
+    <button type="button" class="btn" data-act="gasto"><span style="color:#b5654a;display:flex">${svg(SUBE, 20)}</span>Gasto</button>
   </div>
   <button type="button" class="card link" data-act="tab" data-v="produccion">
     <div class="fila entre"><span class="eti">En la cocina hoy</span><span class="chico">${T.length ? `${hechas} de ${T.length} listas` : ''}</span></div>
@@ -286,7 +303,7 @@ function vProduccion(M) {
   const chips = dias.map(d => {
     const dom = parse(d).getDay() === 0, pend = T.filter(t => t.dia === d && !t.hecho).length;
     return `<button type="button" class="dia ${UI.dia === d ? 'sel' : ''}" data-act="dia" data-v="${d}" aria-pressed="${UI.dia === d}">
-      <small>${d === h ? 'Hoy' : DIAS_C[parse(d).getDay()]}</small><b>${d.slice(8, 10)}</b><span class="n">${dom ? 'cerrado' : pend ? pend + ' por hacer' : '—'}</span></button>`;
+      <small>${d === h ? 'Hoy' : DIAS_C[parse(d).getDay()]}</small><b>${d.slice(8, 10)}</b><span class="n">${pend ? pend + ' por hacer' : dom ? 'cerrado' : '—'}</span></button>`;
   }).join('');
   const del = T.filter(t => t.dia === UI.dia);
   const dom = parse(UI.dia).getDay() === 0, esSab = parse(UI.dia).getDay() === 6;
@@ -317,7 +334,8 @@ function vProduccion(M) {
   <div><h1 class="titulo">Producción</h1><p class="bajada">${UI.dia === h ? 'Lo de hoy' : cap(DIAS_L[parse(UI.dia).getDay()]) + ' ' + fCorta(UI.dia)}, paso por paso.</p></div>
   <div class="dias">${chips}</div>
   ${esSab ? '<div class="aviso">El domingo no se elabora: lo que se entrega el lunes se rellena y se hornea hoy.</div>' : ''}
-  ${dom ? '<div class="card"><p class="vacio">Domingo: cocina cerrada.</p></div>' : secciones || '<div class="card"><p class="vacio">No hay tareas para este día.</p></div>'}`;
+  ${dom && secciones ? '<div class="aviso">Domingo: normalmente no se elabora, pero hay tareas cargadas para este día.</div>' : ''}
+  ${secciones || `<div class="card"><p class="vacio">${dom ? 'Domingo: cocina cerrada.' : 'No hay tareas para este día.'}</p></div>`}`;
 }
 const sab_ = s => sab(s).n;
 
@@ -368,6 +386,89 @@ function vPedidos(M) {
     ${p.items.length ? `<div class="tartas">${p.items.map(chipTarta).join('')}</div>` : ''}</button>`).join('') : '<div class="card"><p class="vacio">No hay pedidos con ese filtro.</p></div>'}
   ${l.length > mostrar.length ? `<p class="chico" style="text-align:center">Se muestran los primeros ${mostrar.length}. Buscá por nombre para ver otros.</p>` : ''}</div>
   <button type="button" class="fab" data-act="nuevo">${svg(MAS, 20)}Nuevo pedido</button>`;
+}
+
+/* ---------- Plata ---------- */
+// Ingresos = lo cobrado en el mes: el pago al encargar cuenta en el mes del pedido; cada saldo, en el mes del cobro.
+function plataMes(M, k) {
+  const enMes = f => esFecha(f) && f.slice(0, 7) === k;
+  let ing = 0;
+  for (const p of M) {
+    if (p.cobrado && enMes(p.fechaPedido)) ing += p.cobrado;
+    for (const c of p.cobros) if (enMes(c.fecha)) ing += c.monto;
+  }
+  const gastos = (D.gastos || []).filter(g => enMes(g.fecha));
+  return { ing, gas: gastos.reduce((a, g) => a + g.monto, 0), gastos };
+}
+function vPlata(M) {
+  const actual = hoy().slice(0, 7);
+  if (UI.mes > actual) UI.mes = actual;
+  const meses = []; for (let i = 5; i >= 0; i--) meses.push(sumarMes(actual, -i));
+  if (!meses.includes(UI.mes)) UI.mes = actual;
+  const datos = meses.map(k => Object.assign({ k }, plataMes(M, k)));
+  const sel = datos.find(x => x.k === UI.mes);
+  const ganancia = sel.ing - sel.gas;
+  const max = Math.max(1, ...datos.map(x => Math.max(x.ing, x.gas)));
+  const paso = [1e5, 2e5, 25e4, 5e5, 1e6, 2e6, 5e6].find(s => max / s <= 4) || 1e7;
+  const tope = Math.ceil(max / paso) * paso, ALTO = 150, px = v => Math.round(v / tope * ALTO);
+  const ejes = []; for (let v = 0; v <= tope; v += paso) ejes.push(v);
+  const corto = v => v === 0 ? '$0' : v >= 1e6 ? '$' + (Math.round(v / 1e5) / 10).toLocaleString('es-AR') + ' M' : '$' + Math.round(v / 1000) + ' mil';
+  // Gastos por categoría
+  const porCat = {};
+  for (const g of sel.gastos) porCat[g.cat || 'Otros'] = (porCat[g.cat || 'Otros'] || 0) + g.monto;
+  const cats = Object.entries(porCat).sort((a, b) => b[1] - a[1]);
+  const maxCat = Math.max(1, ...cats.map(c => c[1]));
+  // Tartas vendidas por sabor (ventas entregadas o por entregar en el mes)
+  const porSabor = {};
+  for (const p of M) {
+    if (p.cancelado || p.tipo !== 'Venta' || !esFecha(p.retiro) || p.retiro.slice(0, 7) !== UI.mes) continue;
+    for (const it of p.items) { const pr = PROD[it.h]; if (!pr || pr.tipo !== 'tarta') continue; const s = sab(pr.sabor); porSabor[s.n] = porSabor[s.n] || { n: 0, c: s.c }; porSabor[s.n].n += it.n; }
+  }
+  const sabores = Object.entries(porSabor).sort((a, b) => b[1].n - a[1].n);
+  const totalT = sabores.reduce((a, s) => a + s[1].n, 0), maxS = Math.max(1, ...sabores.map(s => s[1].n));
+  const porCobrar = activos(M).filter(p => p.saldo > 0);
+  const ultimos = sel.gastos.slice().sort((a, b) => b.fecha.localeCompare(a.fecha) || b.fila - a.fila).slice(0, 8);
+  return `
+  <div><h1 class="titulo">Plata</h1><p class="bajada">Lo que entra, lo que sale y lo que queda.</p></div>
+  <div class="rapidos">
+    <button type="button" class="btn pri" data-act="elegirCobro">${svg(BAJA, 20)}Cargar cobro</button>
+    <button type="button" class="btn" data-act="gasto"><span style="color:#b5654a;display:flex">${svg(SUBE, 20)}</span>Cargar gasto</button>
+  </div>
+  <section class="card">
+    <div class="fila entre"><span class="eti">Ganancia de ${nombreMes(UI.mes)}</span>${UI.mes === actual ? '<span class="chico">hasta hoy</span>' : ''}</div>
+    <span class="titulo" style="font-size:36px">${plata(ganancia)}</span>
+    <div class="rapidos" style="gap:12px">
+      <div><span class="leyenda"><span style="background:var(--azul)"></span>Ingresos</span><b class="monto">${plata(sel.ing)}</b></div>
+      <div><span class="leyenda"><span style="background:#b5654a"></span>Gastos</span><b class="monto">${plata(sel.gas)}</b></div>
+    </div>
+    <div class="graf" role="group" aria-label="Ingresos y gastos de los últimos 6 meses">
+      <div class="ejes" aria-hidden="true">${ejes.map(v => `<span style="bottom:${px(v)}px">${corto(v)}</span>`).join('')}</div>
+      <div class="zona">
+        ${ejes.map(v => `<i style="bottom:${px(v)}px"></i>`).join('')}
+        <div class="cols">${datos.map(x => `<button type="button" class="col ${x.k === UI.mes ? 'sel' : ''}" data-act="mes" data-v="${x.k}" aria-pressed="${x.k === UI.mes}" aria-label="${nombreMes(x.k)}: ingresos ${plata(x.ing)}, gastos ${plata(x.gas)}, ganancia ${plata(x.ing - x.gas)}">
+          <span class="b" style="height:${px(x.ing)}px;background:var(--azul)"></span><span class="b" style="height:${px(x.gas)}px;background:#b5654a"></span></button>`).join('')}</div>
+      </div>
+      <div class="meses" aria-hidden="true">${datos.map(x => `<span class="${x.k === UI.mes ? 'sel' : ''}">${cap(nombreMes(x.k).slice(0, 3))}<small>${!x.ing && !x.gas ? '—' : (x.ing - x.gas >= 0 ? '+' : '−') + corto(Math.abs(x.ing - x.gas)).slice(1)}</small></span>`).join('')}</div>
+    </div>
+    <p class="chico" style="text-align:center">Tocá un mes para ver su detalle</p>
+  </section>
+  <section class="card">
+    <h2 class="h2">En qué se gastó</h2>
+    ${cats.length ? cats.map(([c, v]) => `<div class="barra-h"><div class="fila entre"><b>${esc(c)}</b><span>${plata(v)}</span></div><div class="pista"><span style="width:${Math.round(v / maxCat * 100)}%;background:#b5654a"></span></div></div>`).join('') : '<p class="chico">No hay gastos cargados este mes.</p>'}
+  </section>
+  <section class="card">
+    <div class="fila entre"><h2 class="h2">Tartas vendidas</h2><span class="chico">${totalT} en ${nombreMes(UI.mes)}</span></div>
+    ${sabores.length ? sabores.map(([n, s]) => `<div class="barra-h"><div class="fila entre"><b class="fila" style="gap:8px"><span class="dot" style="background:${s.c}"></span>${esc(n)}</b><span>${s.n}</span></div><div class="pista"><span style="width:${Math.round(s.n / maxS * 100)}%;background:var(--azul)"></span></div></div>`).join('') : '<p class="chico">No hay ventas con entrega en este mes.</p>'}
+    <p class="chico">Por fecha de entrega. Sin porciones ni regalos.</p>
+  </section>
+  <button type="button" class="card link" data-act="filtro" data-v="cobrar">
+    <span class="eti">Por cobrar</span>
+    <div class="fila entre"><span class="titulo" style="font-size:26px">${plata(porCobrar.reduce((a, p) => a + p.saldo, 0))}</span><span class="chico">${porCobrar.length} ${porCobrar.length === 1 ? 'pedido' : 'pedidos'} con saldo</span></div>
+  </button>
+  <section class="card">
+    <h2 class="h2">Últimos gastos de ${nombreMes(UI.mes)}</h2>
+    ${ultimos.length ? ultimos.map(g => `<div class="dato"><span>${fCorta(g.fecha)} · ${esc(g.concepto)}<br><small class="chico">${esc(g.cat)} · ${esc(g.medio)}</small></span><span>${plata(g.monto)}</span></div>`).join('') : '<p class="chico">Todavía nada.</p>'}
+  </section>`;
 }
 
 /* ---------- Nuevo pedido ---------- */
@@ -491,12 +592,28 @@ function renderSheet(M) {
   } else if (S.t === 'moverBases') {
     const T = tareas(M).filter(t => t.dia === UI.dia && t.paso === 'base' && !t.hecho);
     const h = hoy(), ops = [];
-    for (let i = 0; i < 10; i++) {
-      const d = addDias(h, i); if (d === UI.dia || parse(d).getDay() === 0) continue;
-      const n = T.filter(t => diaPlan(t.p, t.it, 'relleno') > d).length; if (n) ops.push([d, n]);
-    }
-    html = hoja('Pasar la tanda de bases', `<p class="chico">Cada base tiene que estar lista antes de su relleno. Si alguna no puede esperar, queda en este día.</p>
-      ${ops.length ? `<div class="chips">${ops.map(([d, n]) => `<button type="button" class="chip dch" data-act="moverA" data-v="${d}">${d === h ? 'Hoy' : cap(fDia(d))}<small>${n === T.length ? 'todas' : n + ' de ' + T.length}</small></button>`).join('')}</div>` : '<p class="vacio">No hay otro día posible: todas tienen el relleno muy cerca.</p>'}`);
+    for (let i = 0; i < 10; i++) { const d = addDias(h, i); if (d !== UI.dia) ops.push(d); }
+    const tarde = d => T.filter(t => diaPlan(t.p, t.it, 'relleno') <= d).length;
+    const chip = d => { const n = tarde(d), dom = parse(d).getDay() === 0; return `<button type="button" class="chip dch" data-act="moverA" data-v="${d}">${d === h ? 'Hoy' : cap(fDia(d))}<small>${n ? `${n} ${n === 1 ? 'llega' : 'llegan'} tarde` : dom ? 'domingo · a tiempo' : 'a tiempo'}</small></button>`; };
+    html = hoja('Pasar la tanda de bases', `<p class="chico">Cada base tiene que estar lista antes de su relleno. Igual podés elegir el día que quieras: la app te avisa si alguna queda tarde.</p>
+      <div class="chips">${ops.map(chip).join('')}</div>
+      <label class="campo">Otro día<input type="date" data-sh="destino" value="${esc(S.destino || '')}" min="${h}"></label>
+      ${esFecha(S.destino) ? `<button type="button" class="btn pri" data-act="moverA" data-v="${S.destino}">Pasar al ${fDia(S.destino)}${tarde(S.destino) ? ` (${tarde(S.destino)} ${tarde(S.destino) === 1 ? 'llega' : 'llegan'} tarde)` : ''}</button>` : ''}`);
+  } else if (S.t === 'gasto') {
+    const conceptos = [...new Set((D.gastos || []).map(g => g.concepto).filter(Boolean))].sort();
+    const chipsDe = (campo, lista) => `<div class="chips">${lista.map(x => `<button type="button" class="chip ${S[campo] === x ? 'sel' : ''}" aria-pressed="${S[campo] === x}" data-act="sh" data-campo="${campo}" data-v="${esc(x)}">${esc(x === 'MercadoPago' ? 'Mercado Pago' : x)}</button>`).join('')}</div>`;
+    html = hoja('Cargar gasto', `
+      <label class="campo">Monto<input id="g-monto" inputmode="decimal" data-sh="monto" value="${esc(S.monto || '')}" placeholder="$0" style="font-family:var(--serif);font-size:26px"></label>
+      <label class="campo">En qué<input list="conceptos" autocomplete="off" data-sh="concepto" value="${esc(S.concepto || '')}" placeholder="Dietética, cajas, Meta…"></label>
+      <datalist id="conceptos">${conceptos.map(x => `<option value="${esc(x)}">`).join('')}</datalist>
+      <span class="chico">Categoría</span>${chipsDe('cat', CATEGORIAS)}
+      <span class="chico">Cómo se pagó</span>${chipsDe('medio', MEDIOS_GASTO)}
+      <span class="chico">Comprobante</span>${chipsDe('comp', COMPROBANTES)}
+      <label class="campo">Fecha<input type="date" data-sh="fecha" value="${esc(S.fecha)}" max="${hoy()}"></label>
+      <label class="campo">Proveedor (optativo)<input data-sh="proveedor" value="${esc(S.proveedor || '')}"></label>
+      <label class="campo">Nota (optativa)<input data-sh="nota" value="${esc(S.nota || '')}" placeholder="Cuotas, dólares, lo que haga falta"></label>
+      <button type="button" class="btn pri" data-act="guardarGasto">Guardar gasto</button>
+      <p class="chico">Queda en la planilla con las mismas columnas que el formulario de gastos.</p>`);
   } else if (S.t === 'config') html = hoja('Conexión con la planilla', `
     <p class="chico">La URL y la clave salen del Apps Script de la planilla (ver LEEME). Se guardan solo en este celu.</p>
     <label class="campo">URL de la aplicación web<input id="cf-url" value="${esc(CONF.url || '')}" placeholder="https://script.google.com/macros/s/…/exec" autocomplete="off"></label>
@@ -551,6 +668,16 @@ const ACC = {
   ver: d => { UI.sheet = { t: 'ver', f: Number(d.f) }; render(); },
   cobrar: d => { UI.sheet = { t: 'cobrar', f: Number(d.f), medio: 'Transferencia' }; render(); setTimeout(() => { const i = $('#c-monto'); if (i) i.select(); }, 50); },
   elegirCobro: () => { UI.sheet = { t: 'elegirCobro' }; render(); },
+  mes: d => { UI.mes = d.v; render(); },
+  gasto: () => { if (!D) { ACC.config(); return; } UI.sheet = { t: 'gasto', cat: '', medio: 'Efectivo', comp: 'Sin comprobante', fecha: hoy() }; render(); setTimeout(() => { const i = $('#g-monto'); if (i) i.focus(); }, 50); },
+  guardarGasto: async () => {
+    const S = UI.sheet, monto = numero(S.monto);
+    const falta = !(monto > 0) ? 'Poné el monto.' : !String(S.concepto || '').trim() ? 'Poné en qué se gastó.' : !S.cat ? 'Elegí la categoría.' : !esFecha(S.fecha) ? 'Elegí la fecha.' : '';
+    if (falta) { toast(falta); return; }
+    const gasto = { monto, concepto: S.concepto.trim(), cat: S.cat, medio: S.medio, comp: S.comp, fecha: S.fecha, proveedor: String(S.proveedor || '').trim(), nota: String(S.nota || '').trim() };
+    const j = await enviar('gasto', { gasto });
+    if (j) { UI.sheet = null; UI.mes = S.fecha.slice(0, 7); render(); toast(`Gasto de ${plata(monto)} guardado en la planilla.`); }
+  },
   fecha: d => { const p = pedidoDe(d.f); UI.sheet = { t: 'fecha', f: p.fila, retiro: p.retiro >= hoy() ? p.retiro : '', bloque: p.bloque }; render(); },
   sh: d => { UI.sheet[d.campo] = d.v; render(); },
   cancelar: d => { UI.sheet = { t: 'cancelar', f: Number(d.f) }; render(); },
@@ -561,8 +688,10 @@ const ACC = {
   todas: d => { const l = tareas(modelo()).filter(t => t.dia === UI.dia && t.paso === d.v && !t.hecho); marcar(l.map(t => [t.p.num, 'paso:' + t.paso + ':' + t.it.h, hoy()])); },
   moverBases: () => { UI.sheet = { t: 'moverBases' }; render(); },
   moverA: d => {
-    const l = tareas(modelo()).filter(t => t.dia === UI.dia && t.paso === 'base' && !t.hecho && diaPlan(t.p, t.it, 'relleno') > d.v);
-    UI.sheet = null; marcar(l.map(t => [t.p.num, 'base:' + t.it.h, d.v])); toast(`${l.length} ${l.length === 1 ? 'base pasada' : 'bases pasadas'} al ${fDia(d.v)}.`);
+    const l = tareas(modelo()).filter(t => t.dia === UI.dia && t.paso === 'base' && !t.hecho);
+    const tarde = l.filter(t => diaPlan(t.p, t.it, 'relleno') <= d.v).length;
+    UI.sheet = null; UI.dia = d.v; marcar(l.map(t => [t.p.num, 'base:' + t.it.h, d.v]));
+    toast(`${l.length} ${l.length === 1 ? 'base pasada' : 'bases pasadas'} al ${fDia(d.v)}.${tarde ? ` Ojo: ${tarde} ${tarde === 1 ? 'queda' : 'quedan'} para después de su relleno.` : ''}`);
   },
   guardarCobro: async () => {
     const p = pedidoDe(UI.sheet.f), monto = numero($('#c-monto').value), medio = UI.sheet.medio || 'Transferencia';
@@ -614,7 +743,7 @@ document.addEventListener('change', e => {
   const t = e.target;
   if (t.dataset.act === 'paso') marcar([[t.dataset.num, 'paso:' + t.dataset.paso + ':' + t.dataset.h, t.checked ? hoy() : '']]);
   if (t.dataset.np === 'retiro' && t.type === 'date') { NP.retiro = t.value; render(); }
-  if (t.dataset.sh === 'retiro') { UI.sheet.retiro = t.value; render(); }
+  if (t.dataset.sh && t.type === 'date' && UI.sheet) { UI.sheet[t.dataset.sh] = t.value; render(); }
 });
 document.addEventListener('input', e => {
   const t = e.target;
@@ -633,6 +762,7 @@ window.addEventListener('online', sincronizar);
 const npOriginal = ACC.np;
 ACC.np = d => { if (d.campo === 'medioCobro') { UI.sheet.medio = d.v; render(); return; } npOriginal(d); };
 
+compactarCola();
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => { });
 render();
 sincronizar();
