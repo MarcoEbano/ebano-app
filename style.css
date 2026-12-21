@@ -43,6 +43,21 @@ main { padding: 6px 18px calc(110px + env(safe-area-inset-bottom)); display: fle
 .chips.seg .chip { border: 0; background: transparent; min-height: 38px; }
 .chips.seg .chip.sel { background: #fff; color: var(--tinta); box-shadow: 0 1px 3px rgba(61, 80, 104, .18); }
 
+.chips.seg.tres { grid-template-columns: 1fr 1fr 1fr; }
+.chips.seg.tres .chip { padding: 2px 6px 0; font-size: 13px; }
+
+/* Cálculo de producción */
+.calc-tams { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 14px; }
+.calc-tam { display: flex; align-items: center; justify-content: space-between; gap: 4px; min-width: 0; }
+.calc-tam > .chico { white-space: nowrap; }
+.calc-tam .cont { display: flex; align-items: center; gap: 4px; }
+.calc-tam .cont button { width: 36px; height: 36px; padding: 0; border-radius: 12px; border: 1px solid var(--borde); background: #fff; font-size: 20px; line-height: 1; color: var(--tinta); }
+.calc-tam .cont button.mas { background: var(--boton); border-color: var(--boton); color: #fff; }
+.calc-tam .cont button:disabled { opacity: .35; }
+.calc-tam .cont b { min-width: 22px; text-align: center; color: var(--gris); }
+.calc-tam .cont b.on { color: var(--tinta); }
+.chip:disabled { opacity: .45; }
+
 /* Calendario */
 .btn.icono { min-height: 44px; width: 44px; padding: 0; border-radius: 14px; }
 .cg { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; }

@@ -237,10 +237,10 @@ const wa = tel => { let d = String(tel || '').replace(/\D/g, ''); if (!d) return
 function render() {
   const M = modelo();
   const main = $('#main'), y = window.scrollY;
-  const v = { inicio: vInicio, produccion: vProduccion, entregas: vEntregas, pedidos: vPedidos, plata: vPlata, nuevo: vNuevo }[UI.tab] || vInicio;
+  const v = { inicio: vInicio, produccion: vProduccion, calculo: vCalculo, entregas: vEntregas, pedidos: vPedidos, plata: vPlata, nuevo: vNuevo }[UI.tab] || vInicio;
   main.innerHTML = !D && UI.tab !== 'nuevo' ? vSinDatos() : v(M);
   $('#nav').innerHTML = UI.tab === 'nuevo' ? '' : `<div>${[['inicio', 'Inicio'], ['produccion', 'Producción'], ['entregas', 'Entregas'], ['pedidos', 'Pedidos'], ['plata', 'Plata']].map(([k, t]) =>
-    `<button type="button" data-act="tab" data-v="${k}" class="${UI.tab === k ? 'sel' : ''}" ${UI.tab === k ? 'aria-current="page"' : ''}><span>${svg(ICONOS[k])}</span>${t}</button>`).join('')}</div>`;
+    `<button type="button" data-act="tab" data-v="${k}" class="${UI.tab === k || (k === 'produccion' && UI.tab === 'calculo') ? 'sel' : ''}" ${UI.tab === k ? 'aria-current="page"' : ''}><span>${svg(ICONOS[k])}</span>${t}</button>`).join('')}</div>`;
   $('#barra').innerHTML = UI.tab === 'nuevo' ? barraNuevo() : '';
   renderSheet(M);
   window.scrollTo(0, y);
@@ -332,6 +332,7 @@ function vProduccion(M) {
   }).join('');
   return `
   <div><h1 class="titulo">Producción</h1><p class="bajada">${UI.dia === h ? 'Lo de hoy' : cap(DIAS_L[parse(UI.dia).getDay()]) + ' ' + fCorta(UI.dia)}, paso por paso.</p></div>
+  <button type="button" class="card link fila entre" data-act="tab" data-v="calculo"><span><b>Calcular materia prima</b><br><small class="chico">Insumos, crumble, pastas y café para lo que vas a hacer</small></span><span aria-hidden="true">${svg('<path d="M9 5l7 7-7 7"/>', 20)}</span></button>
   <div class="dias">${chips}</div>
   ${esSab ? '<div class="aviso">El domingo no se elabora: lo que se entrega el lunes se rellena y se hornea hoy.</div>' : ''}
   ${dom && secciones ? '<div class="aviso">Domingo: normalmente no se elabora, pero hay tareas cargadas para este día.</div>' : ''}
@@ -601,6 +602,107 @@ async function dibujarRemito(p) {
 }
 const nombreRemito = p => `Detalle-pedido-${p.num}-${claveCliente(p.cliente).replace(/[^a-z0-9]+/g, '-')}.png`;
 
+/* ---------- Cálculo de producción ----------
+   Las fórmulas están en produccion.js. Acá se elige cuántas tartas (a mano o desde los pedidos) y se muestra el resultado. */
+const K_CALC = 'ebano-calculo';
+const CALC = Object.assign({ sel: {}, tab: 'compras', origen: '' }, leerLS(K_CALC, {}));
+const guardarCalc = () => guardarLS(K_CALC, { sel: CALC.sel, tab: CALC.tab, origen: CALC.origen, sinReceta: CALC.sinReceta || null, navidad: CALC.navidad || null });
+const gr = x => x >= 100 ? Math.round(x).toLocaleString('es-AR') : x.toLocaleString('es-AR', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+// Tartas a rellenar entre dos días (los rellenos ya tachados no cuentan).
+// La tarta de Navidad puede ser de cualquier sabor (D-076): si la nota del pedido nombra uno solo, se usa ese.
+function recetaEnNota(nota) {
+  const k = String(nota || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  const hay = [[/golden/, 'Golden Milk'], [/\bcafe\b/, 'Café'], [/avellana/, 'Avellanas'], [/chocolate/, 'Chocolate y naranja'], [/\bmani\b/, 'Maní y coco'], [/citric|clasica/, 'Cítrica']]
+    .filter(([re]) => re.test(k)).map(x => x[1]);
+  return hay.length === 1 ? hay[0] : null;
+}
+function rellenosEntre(M, desde, hasta) {
+  const sel = {}, sinReceta = {}, navidad = { golden: 0, nota: {} };
+  let n = 0;
+  for (const t of tareas(M)) {
+    if (t.paso !== 'relleno' || t.hecho || t.dia < desde || t.dia > hasta) continue;
+    const pr = PROD[t.it.h];
+    let rec = recetaDeSabor(pr.sabor);
+    if (/navidad/i.test(pr.sabor)) {
+      const otra = recetaEnNota(t.p.nota);
+      if (otra) { rec = otra; navidad.nota[otra] = (navidad.nota[otra] || 0) + t.it.n; } else navidad.golden += t.it.n;
+    }
+    n += t.it.n;
+    if (!rec || !PROD_TAMS.includes(pr.tam)) { const s = sab(pr.sabor).n; sinReceta[s] = (sinReceta[s] || 0) + t.it.n; continue; }
+    sel[rec + '|' + pr.tam] = (sel[rec + '|' + pr.tam] || 0) + t.it.n;
+  }
+  return { sel, sinReceta, navidad, n };
+}
+function vCalculo(M) {
+  const h = hoy(), man = parse(addDias(h, 1)).getDay() === 0 ? addDias(h, 2) : addDias(h, 1); // el domingo no se elabora
+  const ops = [['hoy', 'Relleno de hoy', h, h], ['man', `Relleno del ${fDia(man)}`, man, man], ['sem', 'Próximos 7 días', h, addDias(h, 6)]]
+    .map(([k, t, a, b]) => Object.assign({ k, t, a, b }, rellenosEntre(M, a, b)));
+  const r = calcularProduccion(CALC.sel);
+  const sinRec = CALC.sinReceta && Object.keys(CALC.sinReceta).length ? CALC.sinReceta : null;
+  const tabla = (titulo, filas) => filas.length ? `<section class="card"><h3 class="h2" style="font-size:17px">${esc(titulo)}</h3>${filas.map(f => `<div class="dato"><span>${esc(f[0])}${f[2] ? `<br><small class="chico">${esc(f[2])}</small>` : ''}</span><span style="white-space:nowrap">${f[1]}</span></div>`).join('')}</section>` : '';
+  const g_ = x => `${gr(x)} <small class="chico">g</small>`;
+  let salida = '';
+  if (!r.tartas) salida = '<div class="card"><p class="vacio">Sumá tartas arriba, o cargalas desde los pedidos, y acá aparece todo lo que necesitás.</p></div>';
+  else if (CALC.tab === 'compras') {
+    const grupos = {};
+    for (const k in r.compras) (grupos[PROD_CATEGORIA[k] || 'Otros'] = grupos[PROD_CATEGORIA[k] || 'Otros'] || []).push([k, g_(r.compras[k])]);
+    if (r.frescos.length) grupos['Frescos'] = (grupos['Frescos'] || []).concat(r.frescos.map(f => [f.f, `${f.u} <small class="chico">u</small>`, `${gr(f.jugo)} g de jugo y ${gr(f.rall)} g de ralladura`]));
+    if (r.compras['Jengibre fresco rallado']) grupos['Frescos'] = grupos['Frescos'].map(x => x[0] === 'Jengibre fresco rallado' ? [x[0], x[1], 'Pelado y rallado: comprá un poco más'] : x);
+    salida = PROD_ORDEN_CAT.filter(c => grupos[c]).map(c => tabla(c, grupos[c].sort((a, b) => a[0].localeCompare(b[0], 'es')))).join('')
+      + `<p class="aviso"><b>El agua no se compra.</b> La receta lleva ${gr(r.agua)} g en total entre rellenos y crumble, ya descontada de esta lista.</p>`
+      + (r.frescos.length ? '<p class="aviso">Las unidades de fruta son estimadas: una naranja por 70 g de jugo y 5 g de ralladura; un limón por 40 g de jugo y 4 g de ralladura. Manda lo que se agote primero, casi siempre la ralladura. Conviene comprar una de más.</p>' : '');
+  } else if (CALC.tab === 'preps') {
+    salida = `<h2 class="h2">Crumble de almendra</h2><p class="chico">Una sola tanda para todas las tartas.</p>`
+      + tabla('Etapa 1 · masa cruda', PROD_CRUMBLE.etapa1.map(p => [p[0], g_(r.crumble.e1[p[0]])]))
+      + `<p class="aviso">Masa cruda total <b>${gr(r.crumble.cruda)} g</b>. Horneá a 140 °C por 15 minutos y <b>pesá el resultado real</b>: el objetivo es cerca de ${gr(r.crumble.horneado)} g de crumble horneado.</p>`
+      + tabla('Etapa 2 · reconstrucción', [['Crumble horneado', g_(r.crumble.horneado)]].concat(PROD_CRUMBLE.etapa2.map(p => [p[0], g_(r.crumble.e2[p[0]])])))
+      + `<p class="aviso">Si el crumble horneado real pesa distinto, recalculá las grasas sobre ese peso: manteca de cacao = peso × 0,0659; aceite de coco = peso × 0,0440. Crumble reconstruido final: <b>${gr(r.crumble.reconstruido)} g</b>.</p>`;
+    const pastas = Object.keys(r.pastas);
+    if (pastas.length) salida += `<h2 class="h2">Pastas de frutos secos</h2>`
+      + tabla('Preparación', pastas.map(k => [k, `${gr(r.pastas[k])} <small class="chico">g de pasta</small>`, `Procesar ${gr(r.pastas[k] / PROD_REND_PASTA)} g de ${PROD_INTERMEDIOS[k].toLowerCase()}`]))
+      + '<p class="aviso">La merma de 15% aplica solo a las pastas que se procesan aparte: 100 g de fruto seco rinden 85 g de pasta. Está medida con avellanas, y en el caju es parecida; en el maní, con más grasa, puede diferir. En las demás recetas, las castañas de caju van enteras a la licuadora y no llevan merma: solo la Golden Milk usa pasta de caju.</p>';
+    if (r.cafe.molido) salida += `<h2 class="h2">Café concentrado por percolación</h2>`
+      + tabla('Componente', [['Café molido', g_(r.cafe.molido), 'Molienda media, textura de arena'], ['Agua a cargar', g_(r.cafe.agua), 'A 92–94 °C, sin hervir'], ['Café líquido a obtener', g_(r.cafe.liquido), 'Objetivo; enfriar antes de usar']])
+      + '<p class="aviso">Rendimiento proyectado: cerca del 70% de lo cargado sale como café líquido. Pesá lo que obtenés y ajustá si hace falta. El café entra frío en la licuadora, nunca en la cocción del agar.</p>';
+  } else {
+    salida = r.porSabor.map(d => {
+      const piezas = PROD_TAMS.map((t, i) => d.cnt[i] ? `${d.cnt[i]} × ${t} cm` : '').filter(Boolean).join(' · ');
+      return tabla(`${d.n} · ${piezas}`, Object.keys(d.ing).map(k => [k, g_(d.ing[k]),
+        PROD_INTERMEDIOS[k] && PROD_INTERMEDIOS[k] !== 1 ? `Desde ${gr(d.ing[k] / PROD_REND_PASTA)} g de ${PROD_INTERMEDIOS[k].toLowerCase()}` : k === 'Café concentrado' ? 'Preparar aparte, incorporar frío' : '']));
+    }).join('') + '<p class="aviso">El crumble va aparte: se hace una sola tanda para todas las tartas. Está en «Preparaciones».</p>';
+  }
+  const av = [];
+  if (r.porTam[22] > 6) av.push(`Marcaste ${r.porTam[22]} tartas de 22 cm y en la heladera entran 6 o 7 a la vez.`);
+  if (r.porTam[10] > 18) av.push(`Marcaste ${r.porTam[10]} tartas de 10 cm y el cálculo de guarda era de 15 a 20.`);
+  const hs = Math.floor(r.horno / 60), ms = r.horno % 60;
+  return `
+  <div class="fila entre"><h1 class="titulo">Cálculo de producción</h1><button type="button" class="cerrar" data-act="tab" data-v="produccion" aria-label="Volver a Producción">${svg(X, 18)}</button></div>
+  <p class="bajada">Cuántas tartas vas a hacer → materia prima, crumble, pastas y café.</p>
+  <section class="card">
+    <h2 class="h2">Cargar desde los pedidos</h2>
+    <div class="chips">${ops.map(o => `<button type="button" class="chip dch ${CALC.origen === o.k ? 'sel' : ''}" data-act="calcCargar" data-v="${o.k}" ${o.n ? '' : 'disabled'}>${o.t}<small>${o.n ? o.n + (o.n === 1 ? ' tarta' : ' tartas') : 'nada'}</small></button>`).join('')}</div>
+    <p class="chico">Toma los rellenos que todavía no tachaste. Después podés sumar o sacar a mano.</p>
+    ${CALC.navidad && (CALC.navidad.golden || Object.keys(CALC.navidad.nota).length) ? `<p class="aviso"><b>Tartas de Navidad.</b> ${[
+      CALC.navidad.golden ? `${CALC.navidad.golden} ${CALC.navidad.golden === 1 ? 'se cargó' : 'se cargaron'} como Golden Milk` : '',
+      ...Object.entries(CALC.navidad.nota).map(([s, n]) => `${n} como ${esc(s)}, por la nota del pedido`)].filter(Boolean).join('; ')}. Si alguna es de otro sabor, corregila con + y −. La decoración (crema de limón, cerezas y galleta) no entra en esta cuenta.</p>` : ''}
+    ${sinRec ? `<p class="aviso">${Object.entries(sinRec).map(([s, n]) => `${n} de ${esc(s)}`).join(', ')} no ${Object.values(sinRec).reduce((a, b) => a + b, 0) === 1 ? 'entra' : 'entran'} en la cuenta: falta su receta en produccion.js.</p>` : ''}
+  </section>
+  ${PROD_RECETAS.map(rec => { const tot = PROD_TAMS.reduce((a, t) => a + (CALC.sel[rec.n + '|' + t] || 0), 0); return `<section class="card calc-sabor">
+    <div class="fila entre"><b class="fila" style="gap:8px"><span class="dot" style="background:${rec.c}"></span>${esc(rec.n)}</b><span class="chico">${tot ? tot + (tot === 1 ? ' tarta' : ' tartas') : '—'}</span></div>
+    ${rec.nota ? `<p class="chico" style="margin:-6px 0 0 18px">${esc(rec.nota)}</p>` : ''}
+    <div class="calc-tams">${PROD_TAMS.map(t => { const q = CALC.sel[rec.n + '|' + t] || 0; return `<div class="calc-tam"><span class="chico">${t} cm</span><span class="cont">
+      <button type="button" data-act="calcCant" data-k="${esc(rec.n + '|' + t)}" data-v="-1" ${q ? '' : 'disabled'} aria-label="Una de ${esc(rec.n)} de ${t} cm menos">−</button><b class="${q ? 'on' : ''}">${q}</b>
+      <button type="button" class="mas" data-act="calcCant" data-k="${esc(rec.n + '|' + t)}" data-v="1" aria-label="Una de ${esc(rec.n)} de ${t} cm más">+</button></span></div>`; }).join('')}</div></section>`; }).join('')}
+  ${r.tartas ? `<button type="button" class="btn chico-b" data-act="calcCero">Empezar de cero</button>` : ''}
+  <section class="card calc-tot">
+    ${r.tartas ? `<div class="rapidos tres"><div><span class="chico">Tartas</span><b class="monto">${r.tartas}</b></div><div><span class="chico">Relleno</span><b class="monto">${gr(r.relleno / 1000)} kg</b></div><div><span class="chico">Horno</span><b class="monto">${hs ? hs + ' h ' + ms + ' min' : r.horno + ' min'}</b></div></div>` : '<span class="chico">Todavía no marcaste nada.</span>'}
+  </section>
+  ${av.length ? `<p class="aviso"><b>Revisá el espacio.</b> ${av.join(' ')}</p>` : ''}
+  <div class="chips seg tres">${[['compras', 'Para comprar'], ['preps', 'Preparaciones'], ['detalle', 'Por sabor']].map(([k, t]) => `<button type="button" class="chip ${CALC.tab === k ? 'sel' : ''}" data-act="calcTab" data-v="${k}" aria-pressed="${CALC.tab === k}">${t}</button>`).join('')}</div>
+  ${salida}
+  <p class="chico">Fórmulas del recetario de desarrollo 2026, sin redondeos propios. Las equivalencias de fruta y la merma de las pastas son estimadas.</p>`;
+}
+
 /* ---------- Plata ---------- */
 // Ingresos = lo cobrado en el mes: el pago al encargar cuenta en el mes del pedido; cada saldo, en el mes del cobro.
 function plataMes(M, k) {
@@ -698,6 +800,29 @@ function vPlata(M) {
 
 /* ---------- Nuevo pedido ---------- */
 function npNuevo() { return { cliente: '', tel: '', tipo: 'Venta', canal: 'Público', tam: 16, items: {}, retiro: '', bloque: '', modo: 'Retira en persona', envio: '', desc: 0, totalManual: '', cobro: 'sena', otro: '', medio: 'Transferencia', nota: '' }; }
+// Arma el formulario con los datos de un pedido ya cargado, para editarlo.
+function npDesde(p) {
+  const comercio = /^Comercio\b/i.test(p.nota || '');
+  const items = {}; for (const i of p.items) items[i.h] = i.n;
+  const primera = p.items.map(i => PROD[i.h]).find(Boolean);
+  const pct = Number((/(\d+)\s*%/.exec(p.descuento || '') || [])[1]) || 0;
+  const n = Object.assign(npNuevo(), {
+    edita: { fila: p.fila, num: p.num, pagoAntes: p.cobrado, cobrosDespues: p.cobros.reduce((a, c) => a + c.monto, 0) },
+    cliente: p.cliente, tel: p.tel || '', tipo: p.tipo === 'Regalo' ? 'Regalo' : 'Venta', canal: comercio ? 'Comercio' : 'Público',
+    tam: primera ? (primera.tipo === 'tarta' ? primera.tam : 0) : 16, items,
+    retiro: esFecha(p.retiro) ? p.retiro : '', bloque: p.bloque || '',
+    modo: MODOS.some(m => m[0] === p.modalidad) ? p.modalidad : 'Retira en persona',
+    envio: p.envio ? String(p.envio) : '', desc: [5, 10, 15].includes(pct) ? pct : 0,
+    cobro: p.cobrado ? 'otro' : 'nada', otro: p.cobrado ? String(p.cobrado) : '',
+    medio: ['Transferencia', 'Efectivo'].includes(p.medio) ? p.medio : 'Transferencia',
+    nota: String(p.nota || '').replace(/^Comercio\.?\s*/i, '')
+  });
+  const prev = NP; NP = n;
+  // respeta el total que figura en la planilla; si después cambiás tartas, descuento o canal, se vuelve a calcular
+  if (p.tipo === 'Venta' && npCalc().total !== p.total) { n.totalManual = String(p.total); n.totalAuto = true; }
+  NP = prev;
+  return n;
+}
 function precio(h) {
   const p = PROD[h]; if (!p) return null;
   if (NP.canal === 'Comercio' && p.tipo === 'tarta' && !/navidad/i.test(p.sabor) && PRECIO_COMERCIO[p.tam]) return PRECIO_COMERCIO[p.tam];
@@ -723,9 +848,11 @@ function vNuevo(M) {
   const carga = {}; for (const p of activos(M)) if (esFecha(p.retiro)) carga[p.retiro] = (carga[p.retiro] || 0) + tartasDe(p);
   const fechas = []; for (let i = 0; fechas.length < 12 && i < 20; i++) { const d = addDias(h, i); if (parse(d).getDay() !== 0) fechas.push(d); }
   const clientes = [...new Set((D.pedidos || []).map(p => p.cliente).filter(Boolean))].sort();
-  const elegidas = c.lineas;
+  const elegidas = c.lineas, E = NP.edita;
+  if (E && esFecha(NP.retiro) && !fechas.includes(NP.retiro)) fechas.unshift(NP.retiro);
   return `
-  <div class="fila entre"><h1 class="titulo">Pedido #${D.siguiente}</h1><button type="button" class="cerrar" data-act="cancelarNuevo" aria-label="Cerrar sin guardar">${svg(X, 18)}</button></div>
+  <div class="fila entre"><h1 class="titulo">${E ? `Editar pedido #${E.num}` : `Pedido #${D.siguiente}`}</h1><button type="button" class="cerrar" data-act="cancelarNuevo" aria-label="Cerrar sin guardar">${svg(X, 18)}</button></div>
+  ${E ? '<p class="chico">Cambiá lo que haga falta y tocá «Guardar cambios». El número del pedido y los cobros de saldo no cambian.</p>' : ''}
   <section class="card">
     <label class="campo">Cliente<input list="clientes" autocomplete="off" data-np="cliente" value="${esc(NP.cliente)}" placeholder="Nombre y apellido"></label>
     <datalist id="clientes">${clientes.map(x => `<option value="${esc(x)}">`).join('')}</datalist>
@@ -744,7 +871,7 @@ function vNuevo(M) {
   <section class="card">
     <h2 class="h2">Entrega</h2>
     <div class="chips">${fechas.map(d => `<button type="button" class="chip dch ${NP.retiro === d ? 'sel' : ''}" data-act="np" data-campo="retiro" data-v="${d}" aria-pressed="${NP.retiro === d}">${d === h ? 'Hoy' : cap(DIAS_C[parse(d).getDay()])} ${d.slice(8, 10)}<small>${carga[d] ? carga[d] + (carga[d] === 1 ? ' tarta' : ' tartas') : 'libre'}</small></button>`).join('')}</div>
-    <label class="campo">Otra fecha<input type="date" data-np="retiro" value="${esc(NP.retiro)}" min="${h}"></label>
+    <label class="campo">Otra fecha<input type="date" data-np="retiro" value="${esc(NP.retiro)}" ${E ? '' : `min="${h}"`}></label>
     <div class="chips">${BLOQUES.map(b => `<button type="button" class="chip ${NP.bloque === b ? 'sel' : ''}" data-act="np" data-campo="bloque" data-v="${b}" aria-pressed="${NP.bloque === b}">${bloqueTxt(b)}</button>`).join('')}</div>
     ${seg('modo', MODOS, NP.modo)}
     ${NP.modo === 'Envío yo' ? `<label class="campo">Costo del envío<input inputmode="numeric" data-np="envio" value="${esc(NP.envio)}" placeholder="$0"></label>` : ''}
@@ -755,7 +882,8 @@ function vNuevo(M) {
     <div class="cuentas" id="np-cuentas">${cuentasNuevo(c)}</div>
     <label class="campo">Total a mano (si no coincide con la lista)<input inputmode="numeric" data-np="totalManual" value="${esc(NP.totalManual)}" placeholder="Dejalo vacío para usar la cuenta de arriba"></label>
     ${NP.tipo === 'Venta' ? `
-      <span class="chico">¿Cuánto pagó ahora?</span>
+      <span class="chico">${E ? '¿Cuánto pagó al encargar?' : '¿Cuánto pagó ahora?'}</span>
+      ${E && E.cobrosDespues ? `<p class="chico">Además tiene ${plata(E.cobrosDespues)} en cobros de saldo cargados aparte: esos no se cambian acá.</p>` : ''}
       ${seg('cobro', [['sena', 'Seña'], ['todo', 'Todo'], ['nada', 'Nada'], ['otro', 'Otro']], NP.cobro)}
       ${NP.cobro === 'otro' ? `<label class="campo">Monto que pagó<input inputmode="numeric" data-np="otro" value="${esc(NP.otro)}" placeholder="$0"></label>` : ''}
       ${NP.cobro !== 'nada' ? seg('medio', [['Transferencia', 'Transferencia'], ['Efectivo', 'Efectivo']], NP.medio) : ''}` : ''}
@@ -769,13 +897,15 @@ function cuentasNuevo(c) {
     ${c.envio ? `<div class="fila"><span>Envío</span><span>${plata(c.envio)}</span></div>` : ''}
     <div class="fila total"><span>Total${c.manual != null ? ' (a mano)' : ''}</span><span>${plata(c.total)}</span></div>
     ${NP.tipo === 'Venta' ? `<div class="fila"><span>Seña del 50%${c.envio ? ', sin el envío' : ''}</span><span>${plata(c.sena)}</span></div>
-    <div class="fila"><span>Queda por cobrar</span><span>${plata(Math.max(0, c.total - c.cobrado))}</span></div>` : '<div class="fila"><span>Regalo: no se cobra</span><span></span></div>'}`;
+    <div class="fila"><span>Queda por cobrar</span><span>${plata(Math.max(0, c.total - c.cobrado - (NP.edita ? NP.edita.cobrosDespues : 0)))}</span></div>` : '<div class="fila"><span>Regalo: no se cobra</span><span></span></div>'}`;
 }
 function barraNuevo() {
   const c = npCalc();
   return `<div><span class="tot"><span class="chico">${c.n} ${c.n === 1 ? 'tarta' : 'tartas'}</span><b id="np-total">${plata(c.total)}</b></span>
-    <button type="button" class="btn pri" data-act="guardarPedido">Guardar pedido</button></div>`;
+    <button type="button" class="btn pri" data-act="guardarPedido">${NP.edita ? 'Guardar cambios' : 'Guardar pedido'}</button></div>`;
 }
+// Al editar, el total viejo de la planilla queda fijo hasta que cambia algo que mueve el precio.
+function npSoltarTotal() { if (NP && NP.totalAuto) { NP.totalManual = ''; NP.totalAuto = false; toast('El total se recalculó con los precios de lista. Si querés otro, ponelo a mano.'); } }
 function npRefrescarCuentas() { const c = npCalc(); const a = $('#np-cuentas'); if (a) a.innerHTML = cuentasNuevo(c); const t = $('#np-total'); if (t) t.textContent = plata(c.total); }
 
 /* ============ Hojas (detalle, cobro, fecha, conexión) ============ */
@@ -883,6 +1013,7 @@ function hojaPedido(p) {
     </div>
     <div class="acciones">
       ${p.saldo > 0 && !p.cancelado ? `<button type="button" class="btn pri" data-act="cobrar" data-f="${p.fila}">Cobrar ${plata(p.saldo)}</button>` : ''}
+      ${p.cancelado ? '' : `<button type="button" class="btn" data-act="editar" data-f="${p.fila}">Editar</button>`}
       ${p.cancelado ? '' : p.entregado ? `<button type="button" class="btn" data-act="entregada" data-f="${p.fila}" data-v="no">Deshacer entregado</button>` : `<button type="button" class="btn" data-act="entregada" data-f="${p.fila}">Entregado</button>`}
       ${p.cancelado || p.entregado ? '' : `<button type="button" class="btn" data-act="fecha" data-f="${p.fila}">Cambiar fecha</button>`}
       ${p.tel ? `<a class="btn" href="${wa(p.tel)}" target="_blank" rel="noopener">WhatsApp</a>` : ''}
@@ -905,10 +1036,19 @@ const ACC = {
   irDia: d => { UI.dia = d.v; ACC.tab({ v: 'produccion' }); },
   dia: d => { UI.dia = d.v; render(); },
   vistaEnt: d => { UI.vistaEnt = d.v; render(); },
+  calcCant: d => { const q = Math.max(0, Math.min(99, (CALC.sel[d.k] || 0) + Number(d.v))); if (q) CALC.sel[d.k] = q; else delete CALC.sel[d.k]; CALC.origen = ''; guardarCalc(); render(); },
+  calcCargar: d => {
+    const h = hoy(), man = parse(addDias(h, 1)).getDay() === 0 ? addDias(h, 2) : addDias(h, 1);
+    const [a, b] = { hoy: [h, h], man: [man, man], sem: [h, addDias(h, 6)] }[d.v];
+    const x = rellenosEntre(modelo(), a, b);
+    CALC.sel = x.sel; CALC.sinReceta = x.sinReceta; CALC.navidad = x.navidad; CALC.origen = d.v; guardarCalc(); render();
+  },
+  calcCero: () => { CALC.sel = {}; CALC.sinReceta = null; CALC.navidad = null; CALC.origen = ''; guardarCalc(); render(); window.scrollTo(0, 0); },
+  calcTab: d => { CALC.tab = d.v; guardarCalc(); render(); },
   calDia: d => { UI.calDia = d.v; render(); },
   calMes: d => { UI.calMes = sumarMes(UI.calMes, Number(d.v)); render(); },
   calHoy: () => { UI.calDia = hoy(); UI.calMes = UI.calDia.slice(0, 7); render(); },
-  nuevoDia: d => { NP = NP || npNuevo(); NP.retiro = d.v; ACC.nuevo(); },
+  nuevoDia: d => { if (!NP || NP.edita) NP = npNuevo(); NP.retiro = d.v; ACC.nuevo(); },
   pedVista: d => { UI.pedVista = d.v; UI.buscar = ''; render(); },
   ordenCli: d => { UI.ordenCli = d.v; render(); },
   verCliente: d => { UI.sheet = { t: 'cliente', k: d.v }; render(); },
@@ -979,10 +1119,14 @@ const ACC = {
     catch (e) { estado(''); toast(msgError(e)); }
   },
   // Nuevo pedido
-  nuevo: () => { if (!D) { ACC.config(); return; } NP = NP || npNuevo(); UI.tab = 'nuevo'; UI.sheet = null; render(); window.scrollTo(0, 0); },
-  cancelarNuevo: () => { const vacio = !NP || (!NP.cliente && !Object.values(NP.items).some(Boolean)); if (vacio || confirm('¿Salir sin guardar el pedido?')) { NP = null; ACC.tab({ v: 'pedidos' }); } },
-  np: d => { const v = ['tam', 'desc'].includes(d.campo) ? Number(d.v) : d.v; NP[d.campo] = v; if (d.campo === 'tipo' && v === 'Regalo') NP.cobro = 'nada'; if (d.campo === 'tipo' && v === 'Venta') NP.cobro = 'sena'; render(); },
-  cant: d => { NP.items[d.h] = Math.max(0, (NP.items[d.h] || 0) + Number(d.v)); render(); },
+  nuevo: () => { if (!D) { ACC.config(); return; } if (!NP || NP.edita) NP = npNuevo(); UI.tab = 'nuevo'; UI.sheet = null; render(); window.scrollTo(0, 0); },
+  editar: d => { const p = pedidoDe(d.f); if (!p) return; NP = npDesde(p); UI.tab = 'nuevo'; UI.sheet = null; render(); window.scrollTo(0, 0); },
+  cancelarNuevo: () => {
+    if (NP && NP.edita) { if (confirm('¿Salir sin guardar los cambios?')) { const f = NP.edita.fila; NP = null; ACC.tab({ v: 'pedidos' }); UI.sheet = { t: 'ver', f }; render(); } return; }
+    const vacio = !NP || (!NP.cliente && !Object.values(NP.items).some(Boolean)); if (vacio || confirm('¿Salir sin guardar el pedido?')) { NP = null; ACC.tab({ v: 'pedidos' }); }
+  },
+  np: d => { const v = ['tam', 'desc'].includes(d.campo) ? Number(d.v) : d.v; NP[d.campo] = v; if (['desc', 'canal', 'tipo', 'modo'].includes(d.campo)) npSoltarTotal(); if (d.campo === 'tipo' && v === 'Regalo') NP.cobro = 'nada'; if (d.campo === 'tipo' && v === 'Venta') NP.cobro = 'sena'; render(); },
+  cant: d => { NP.items[d.h] = Math.max(0, (NP.items[d.h] || 0) + Number(d.v)); npSoltarTotal(); render(); },
   guardarPedido: async () => {
     const c = npCalc();
     const falta = !NP.cliente.trim() ? 'Falta el nombre del cliente.' : !c.n ? 'Agregá al menos una tarta.' : !esFecha(NP.retiro) ? 'Elegí la fecha de entrega.' : c.sinPrecio && c.manual == null ? 'Hay tartas sin precio: poné el total a mano.' : '';
@@ -995,6 +1139,12 @@ const ACC = {
       descuento: NP.desc ? NP.desc + '%' : 'Sin descuento',
       nota: [NP.canal === 'Comercio' && NP.tipo === 'Venta' ? 'Comercio' : '', NP.nota.trim()].filter(Boolean).join('. ')
     };
+    if (NP.edita) {
+      const E = NP.edita;
+      const j = await enviar('editar', { pedido: Object.assign(pedido, { fila: E.fila, num: E.num }) });
+      if (j) { NP = null; UI.tab = 'pedidos'; const p = modelo().find(x => x.num === E.num); UI.sheet = p ? { t: 'ver', f: p.fila } : null; render(); toast(`Pedido #${E.num} actualizado en la planilla.`); }
+      return;
+    }
     const j = await enviar('pedido', { pedido });
     if (j) { NP = null; UI.tab = 'pedidos'; UI.filtro = 'proximos'; const p = modelo().filter(x => x.num === j.num).pop(); UI.sheet = p ? { t: 'ver', f: p.fila, nuevo: true } : null; render(); toast(`Pedido #${j.num} guardado. Ya está en Producción y Entregas.`); }
   }
@@ -1013,7 +1163,7 @@ document.addEventListener('change', e => {
 });
 document.addEventListener('input', e => {
   const t = e.target;
-  if (t.dataset.np && t.type !== 'date') { NP[t.dataset.np] = t.value; npRefrescarCuentas(); }
+  if (t.dataset.np && t.type !== 'date') { NP[t.dataset.np] = t.value; if (t.dataset.np === 'totalManual') NP.totalAuto = false; npRefrescarCuentas(); }
   if (t.dataset.sh && t.type !== 'date' && UI.sheet) UI.sheet[t.dataset.sh] = t.value;
   if (t.dataset.campo === 'buscar') {
     UI.buscar = t.value;
