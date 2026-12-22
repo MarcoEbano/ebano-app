@@ -100,6 +100,14 @@ function normFecha(s) {
 }
 function indexar() {
   PROD = {}; for (const p of (D && D.productos) || []) PROD[p.h] = p;
+  // Golden Milk sin decoración: no tiene columna en la planilla. Se guarda en la de Clásica cítrica del mismo tamaño
+  // (mismo precio) y la pestaña App anota cuántas de esas son Golden Milk (dato «golden milk»).
+  for (const p of Object.values(PROD)) {
+    if (p.tipo !== 'tarta' || sab(p.sabor).n !== 'Clásica cítrica') continue;
+    const v = `Tartas de ${p.tam}cm [Golden Milk]`; if (PROD[v]) continue;
+    PROD[v] = { h: v, tipo: 'tarta', tam: p.tam, sabor: 'Golden Milk', base: p.h };
+    if (D.precios && typeof D.precios[p.h] === 'number') D.precios[v] = D.precios[p.h];
+  }
   for (const p of (D && D.pedidos) || []) { p.retiro = normFecha(p.retiro); p.fechaPedido = normFecha(p.fechaPedido); }
   for (const c of (D && D.cobros) || []) c.fecha = normFecha(c.fecha);
   for (const g of (D && D.gastos) || []) { g.fecha = normFecha(g.fecha); g.cuotas = Math.max(1, Math.round(Number(g.cuotas) || 1)); }
@@ -109,6 +117,19 @@ indexar();
 const nombreItem = h => { const p = PROD[h]; if (!p) return h; const s = sab(p.sabor); return p.tipo === 'tarta' ? `${s.n} ${p.tam}` : (s.n === 'Caja surtida' ? 'Caja surtida' : `Porción ${s.n}`); };
 const colorItem = h => { const p = PROD[h]; return p ? sab(p.sabor).c : '#667f99'; };
 
+// Separa las Golden Milk sin decoración de las cítricas de la planilla.
+function separarGolden(items, golden) {
+  return items.flatMap(i => {
+    const v = Object.values(PROD).find(x => x.base === i.h), q = v ? Math.min(i.n, Number(golden[v.h]) || 0) : 0;
+    return q > 0 ? [{ h: i.h, n: i.n - q }, { h: v.h, n: q }].filter(x => x.n > 0) : [i];
+  });
+}
+// Al revés, para guardar: junta las Golden Milk en la columna de la cítrica.
+function juntarGolden(items) {
+  const out = {}, golden = {};
+  for (const i of items) { const b = PROD[i.h] && PROD[i.h].base; if (b) golden[i.h] = i.n; out[b || i.h] = (out[b || i.h] || 0) + i.n; }
+  return { items: Object.entries(out).map(([h, n]) => ({ h, n })), golden };
+}
 function modelo() {
   if (!D) return [];
   const A = {};
@@ -123,6 +144,7 @@ function modelo() {
     const marca = g('entregado');
     const entregado = marca === 'no' ? '' : marca || (esFecha(p.retiro) && p.retiro < INICIO_APP ? p.retiro : '');
     return Object.assign({}, p, {
+      items: separarGolden(p.items, leerNav(g('golden milk'))),
       g, cobros, cobradoTot,
       saldo: p.tipo === 'Venta' ? Math.max(0, p.total - cobradoTot) : 0,
       tel: g('tel'), envio: Number(g('envio')) || 0, cancelado: g('cancelado'), entregado,
@@ -139,20 +161,37 @@ function diaPlan(p, it, paso) {
   if (paso === 'empaque') return ent;
   const ant = sinDomingo(addDias(p.retiro, -1));
   if (paso === 'relleno' || paso === 'horno') return ant;
-  const mov = p.g('base:' + it.h);
+  const mov = p.g('base:' + (it.clave || it.h)) || p.g('base:' + it.h);
   return esFecha(mov) ? mov : sinDomingo(addDias(ant, -1));
+}
+// Cada tarta por separado, para tacharlas de a una. «clave» es el nombre con el que se guarda su avance en la pestaña App.
+// La primera usa el nombre de siempre, así lo que ya estaba tachado sigue tachado.
+function unidades(p, it) {
+  const nav = esNav(it.h) ? Object.entries(p.navSab[it.h] || {}).filter(x => x[1] > 0) : [];
+  const conSabor = nav.length && nav.reduce((a, x) => a + x[1], 0) === it.n;
+  const grupos = conSabor ? nav : [['', it.n]], out = [];
+  for (const [sabor, n] of grupos) for (let k = 1; k <= n; k++) {
+    const clave = it.n === 1 || (!sabor && k === 1) ? it.h : `${it.h}#${sabor ? sabor + '#' : ''}${k}`;
+    out.push({ h: it.h, n: 1, sabor, k, de: n, clave, primera: !out.length });
+  }
+  return out;
+}
+// Fecha en que se tachó, o '' si falta. «no» = destachada a mano.
+function hechoDe(p, paso, u) {
+  const v = p.g(`paso:${paso}:${u.clave}`) || (u.primera ? p.g(`paso:${paso}:${u.h}`) : '');
+  return v === 'no' ? '' : v;
 }
 // Todas las tareas de cocina de los pedidos pendientes. dia = en qué día se muestran.
 function tareas(M) {
   const out = [], h = hoy();
   for (const p of M) {
     if (p.cancelado || p.entregado || !esFecha(p.retiro)) continue;
-    for (const it of p.items) {
+    for (const it of p.items.flatMap(i => unidades(p, i))) {
       const pr = PROD[it.h];
       if (!pr || pr.tipo !== 'tarta') continue;
       for (const ps of PASOS) {
         const plan = diaPlan(p, it, ps.id);
-        const hecho = p.g('paso:' + ps.id + ':' + it.h);
+        const hecho = hechoDe(p, ps.id, it);
         const dia = hecho ? (esFecha(hecho) && hecho > plan ? hecho : plan) : (plan < h ? h : plan);
         out.push({ p, it, paso: ps.id, plan, dia, hecho: !!hecho, atrasado: !hecho && plan < h });
       }
@@ -333,7 +372,7 @@ function vProduccion(M) {
     let extra = '';
     if (ps.id === 'relleno') {
       const porSabor = {};
-      for (const t of l) { const pr = PROD[t.it.h], s = sab_(pr.sabor); porSabor[s] = (porSabor[s] || 0) + t.it.n / (pr.tam <= 10 ? 4 : pr.tam <= 16 ? 2 : 1); }
+      for (const t of l) { const pr = PROD[t.it.h], s = t.it.sabor || sab_(pr.sabor); porSabor[s] = (porSabor[s] || 0) + t.it.n / (pr.tam <= 10 ? 4 : pr.tam <= 16 ? 2 : 1); }
       extra = `<div class="tandas"><b>Licuadora:</b> ${Object.entries(porSabor).map(([s, x]) => `${esc(s)} ${Math.ceil(x - 1e-9)} ${Math.ceil(x - 1e-9) === 1 ? 'tanda' : 'tandas'}`).join(' · ')}</div>`;
     }
     const n = l.reduce((a, t) => a + t.it.n, 0);
@@ -342,9 +381,9 @@ function vProduccion(M) {
         ${pend.length > 1 ? `<button type="button" class="btn chico-b" data-act="todas" data-v="${ps.id}">Marcar todas</button>` : ''}</div>
       ${extra}
       <div>${l.map(t => `<label class="tarea ${t.hecho ? 'ok' : ''}">
-        <input type="checkbox" data-act="paso" data-num="${t.p.num}" data-paso="${t.paso}" data-h="${esc(t.it.h)}" ${t.hecho ? 'checked' : ''}>
+        <input type="checkbox" data-act="paso" data-num="${t.p.num}" data-paso="${t.paso}" data-h="${esc(t.it.clave)}" ${t.hecho ? 'checked' : ''}>
         <span class="dot" style="background:${colorItem(t.it.h)}"></span>
-        <span class="tx"><b>${esc(nombreItem(t.it.h))}${t.it.n > 1 ? ' ×' + t.it.n : ''}${navTxt(t.p, t.it.h) ? ' · ' + esc(navTxt(t.p, t.it.h)) : ''}</b><small>#${t.p.num} · ${esc(t.p.cliente)} · entrega ${fDia(t.p.retiro)}</small></span>
+        <span class="tx"><b>${esc(nombreItem(t.it.h))}${t.it.sabor ? ' · ' + esc(t.it.sabor) : ''}${t.it.de > 1 ? ` (${t.it.k} de ${t.it.de})` : ''}</b><small>#${t.p.num} · ${esc(t.p.cliente)} · entrega ${fDia(t.p.retiro)}</small></span>
         ${t.atrasado ? '<span class="pill amb">Atrasado</span>' : ''}</label>`).join('')}</div>
       ${ps.id === 'base' && pend.length ? `<button type="button" class="btn chico-b" data-act="moverBases">Pasar la tanda a otro día</button>` : ''}
     </section>`;
@@ -539,7 +578,7 @@ function lineasRemito(p) {
     if (!pr) return h;
     const s = sab(pr.sabor).n;
     if (pr.tipo !== 'tarta') return s === 'Caja surtida' ? 'Caja surtida' : `Porción de ${s.toLowerCase()}`;
-    return /navidad/i.test(s) ? 'Tarta de Navidad' : /cítrica/i.test(s) ? `Tarta ${s.toLowerCase()}` : `Tarta de ${s.toLowerCase()}`;
+    return /navidad/i.test(s) ? 'Tarta de Navidad' : /cítrica/i.test(s) ? `Tarta ${s.toLowerCase()}` : /golden/i.test(s) ? 'Tarta Golden Milk' : `Tarta de ${s.toLowerCase()}`;
   };
   const items = p.items.filter(i => i.n > 0).flatMap(i => {
     const pr = PROD[i.h], lista = D.precios && typeof D.precios[i.h] === 'number' ? D.precios[i.h] : 0;
@@ -642,10 +681,9 @@ function rellenosEntre(M, desde, hasta) {
     const pr = PROD[t.it.h];
     let rec = recetaDeSabor(pr.sabor);
     if (esNav(t.it.h)) {
-      const cargados = Object.entries(t.p.navSab[t.it.h] || {}).filter(x => x[1] > 0);
-      if (cargados.length && cargados.reduce((a, x) => a + x[1], 0) === t.it.n && PROD_TAMS.includes(pr.tam)) {
-        for (const [s, q] of cargados) { const r = recetaDeSabor(s); sel[r + '|' + pr.tam] = (sel[r + '|' + pr.tam] || 0) + q; }
-        n += t.it.n; continue;
+      if (t.it.sabor && PROD_TAMS.includes(pr.tam)) {
+        const r = recetaDeSabor(t.it.sabor); sel[r + '|' + pr.tam] = (sel[r + '|' + pr.tam] || 0) + 1;
+        n++; continue;
       }
       const otra = saborEnNota(t.p.nota);
       if (otra) { rec = recetaDeSabor(otra); navidad.nota[otra] = (navidad.nota[otra] || 0) + t.it.n; } else navidad.golden += t.it.n;
@@ -875,7 +913,7 @@ function vNuevo(M) {
   const c = npCalc(), h = hoy();
   const tams = [...new Set(Object.values(PROD).filter(p => p.tipo === 'tarta').map(p => p.tam))].sort((a, b) => a - b);
   const opcTam = tams.map(t => [t, t + (tams.length > 3 ? '' : ' cm')]).concat(Object.values(PROD).some(p => p.tipo === 'porcion') ? [[0, 'Porciones']] : []);
-  const prods = Object.values(PROD).filter(p => NP.tam === 0 ? p.tipo === 'porcion' : p.tipo === 'tarta' && p.tam === NP.tam);
+  const prods = Object.values(PROD).filter(p => NP.tam === 0 ? p.tipo === 'porcion' : p.tipo === 'tarta' && p.tam === NP.tam).sort((a, b) => esNav(a.h) - esNav(b.h)); // Navidad, al final
   const carga = {}; for (const p of activos(M)) if (esFecha(p.retiro)) carga[p.retiro] = (carga[p.retiro] || 0) + tartasDe(p);
   const fechas = []; for (let i = 0; fechas.length < 12 && i < 20; i++) { const d = addDias(h, i); if (parse(d).getDay() !== 0) fechas.push(d); }
   const clientes = [...new Set((D.pedidos || []).map(p => p.cliente).filter(Boolean))].sort();
@@ -900,7 +938,7 @@ function vNuevo(M) {
         ${NAV_SABORES.map(s => { const n = o[s] || 0; return `<div class="prod sub"><span class="dot" style="background:${sab(s).c === '#667f99' ? '#C79A2E' : sab(s).c}"></span><span class="tx">${esc(s)}${s === 'Golden Milk' ? ' <small>recomendado</small>' : ''}</span>
           <span class="cont">${n ? `<button type="button" data-act="navCant" data-h="${esc(p.h)}" data-s="${esc(s)}" data-v="-1" aria-label="Una de Navidad ${esc(s)} menos">−</button><b>${n}</b>` : ''}<button type="button" class="mas" data-act="navCant" data-h="${esc(p.h)}" data-s="${esc(s)}" data-v="1" aria-label="Una de Navidad ${esc(s)} más">+</button></span></div>`; }).join('')}</div>`; }
       return `<div class="prod"><span class="dot" style="background:${sab(p.sabor).c}"></span>
-      <span class="tx"><b>${esc(nombreItem(p.h))}</b><small>${pr == null ? 'Sin precio de lista' : plata(pr)}</small></span>
+      <span class="tx"><b>${esc(nombreItem(p.h))}</b><small>${p.base ? 'Sin decoración · ' : ''}${pr == null ? 'Sin precio de lista' : plata(pr)}</small></span>
       <span class="cont">${q ? `<button type="button" data-act="cant" data-h="${esc(p.h)}" data-v="-1" aria-label="Una menos">−</button><b>${q}</b>` : ''}<button type="button" class="mas" data-act="cant" data-h="${esc(p.h)}" data-v="1" aria-label="Una más de ${esc(nombreItem(p.h))}">+</button></span></div>`; }).join('')}</div>
     ${elegidas.length ? `<div class="tartas">${elegidas.map(l => chipTarta({ h: l.h, n: l.q })).join('')}</div>` : ''}
   </section>
@@ -1127,12 +1165,12 @@ const ACC = {
   },
   bajarRemito: () => { const S = UI.sheet, a = document.createElement('a'); a.href = S.img; a.download = nombreRemito(pedidoDe(S.f)); a.click(); },
   copiar: async d => { const p = pedidoDe(d.f); try { await navigator.clipboard.writeText(textoPedido(p)); toast('Detalle copiado: pegalo en WhatsApp.'); } catch (e) { toast('No se pudo copiar.'); } },
-  todas: d => { const l = tareas(modelo()).filter(t => t.dia === UI.dia && t.paso === d.v && !t.hecho); marcar(l.map(t => [t.p.num, 'paso:' + t.paso + ':' + t.it.h, hoy()])); },
+  todas: d => { const l = tareas(modelo()).filter(t => t.dia === UI.dia && t.paso === d.v && !t.hecho); marcar(l.map(t => [t.p.num, 'paso:' + t.paso + ':' + t.it.clave, hoy()])); },
   moverBases: () => { UI.sheet = { t: 'moverBases' }; render(); },
   moverA: d => {
     const l = tareas(modelo()).filter(t => t.dia === UI.dia && t.paso === 'base' && !t.hecho);
     const tarde = l.filter(t => diaPlan(t.p, t.it, 'relleno') <= d.v).length;
-    UI.sheet = null; UI.dia = d.v; marcar(l.map(t => [t.p.num, 'base:' + t.it.h, d.v]));
+    UI.sheet = null; UI.dia = d.v; marcar(l.map(t => [t.p.num, 'base:' + t.it.clave, d.v]));
     toast(`${l.length} ${l.length === 1 ? 'base pasada' : 'bases pasadas'} al ${fDia(d.v)}.${tarde ? ` Ojo: ${tarde} ${tarde === 1 ? 'queda' : 'quedan'} para después de su relleno.` : ''}`);
   },
   guardarCobro: async () => {
@@ -1174,9 +1212,11 @@ const ACC = {
     const c = npCalc();
     const falta = !NP.cliente.trim() ? 'Falta el nombre del cliente.' : !c.n ? 'Agregá al menos una tarta.' : !esFecha(NP.retiro) ? 'Elegí la fecha de entrega.' : c.sinPrecio && c.manual == null ? 'Hay tartas sin precio: poné el total a mano.' : '';
     if (falta) { toast(falta); return; }
+    const { items, golden } = juntarGolden(c.lineas.map(l => ({ h: l.h, n: l.q })));
+    const goldenJson = Object.keys(golden).length ? JSON.stringify(golden) : '';
     const pedido = {
       tipo: NP.tipo, cliente: NP.cliente.trim(), tel: NP.tel.trim(),
-      items: c.lineas.map(l => ({ h: l.h, n: l.q })), total: c.total,
+      items, total: c.total,
       modalidad: NP.modo, retiro: NP.retiro, bloque: NP.bloque, envio: c.envio,
       cobrado: c.cobrado, medio: NP.tipo === 'Regalo' ? 'Regalo' : NP.medio,
       descuento: NP.desc ? NP.desc + '%' : 'Sin descuento',
@@ -1187,14 +1227,16 @@ const ACC = {
     const navJson = Object.keys(nav).length ? JSON.stringify(nav) : '';
     if (NP.edita) {
       const E = NP.edita;
-      const antes = (pedidoDe(E.fila) || {}).navSab || {};
+      const viejo = pedidoDe(E.fila), antes = (viejo || {}).navSab || {}, teniaGolden = !!(viejo && viejo.g('golden milk'));
       const j = await enviar('editar', { pedido: Object.assign(pedido, { fila: E.fila, num: E.num }) });
       if (j && (navJson || Object.keys(antes).length)) marcar([[E.num, 'sabores navidad', navJson]]);
+      if (j && (goldenJson || teniaGolden)) marcar([[E.num, 'golden milk', goldenJson]]);
       if (j) { NP = null; UI.tab = 'pedidos'; const p = modelo().find(x => x.num === E.num); UI.sheet = p ? { t: 'ver', f: p.fila } : null; render(); toast(`Pedido #${E.num} actualizado en la planilla.`); }
       return;
     }
     const j = await enviar('pedido', { pedido });
     if (j && navJson) marcar([[j.num, 'sabores navidad', navJson]]);
+    if (j && goldenJson) marcar([[j.num, 'golden milk', goldenJson]]);
     if (j) { NP = null; UI.tab = 'pedidos'; UI.filtro = 'proximos'; const p = modelo().filter(x => x.num === j.num).pop(); UI.sheet = p ? { t: 'ver', f: p.fila, nuevo: true } : null; render(); toast(`Pedido #${j.num} guardado. Ya está en Producción y Entregas.`); }
   }
 };
@@ -1206,7 +1248,7 @@ document.addEventListener('click', e => {
 });
 document.addEventListener('change', e => {
   const t = e.target;
-  if (t.dataset.act === 'paso') marcar([[t.dataset.num, 'paso:' + t.dataset.paso + ':' + t.dataset.h, t.checked ? hoy() : '']]);
+  if (t.dataset.act === 'paso') marcar([[t.dataset.num, 'paso:' + t.dataset.paso + ':' + t.dataset.h, t.checked ? hoy() : t.dataset.h.includes('#') ? 'no' : '']]);
   if (t.dataset.np === 'retiro' && t.type === 'date') { NP.retiro = t.value; render(); }
   if (t.dataset.sh && t.type === 'date' && UI.sheet) { UI.sheet[t.dataset.sh] = t.value; render(); }
 });
