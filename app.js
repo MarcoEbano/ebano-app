@@ -41,9 +41,28 @@ const SABORES = {
   'chocolate y naranja': ['Chocolate y naranja', '#E8742C'],
   'cafe': ['Café', '#6A3F28'],
   'especial navidad': ['Navidad', '#C79A2E'],
+  'golden milk': ['Golden Milk', '#C79A2E'],
   'caja surtida': ['Caja surtida', '#667f99']
 };
 const sab = s => { const k = String(s).toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, ''); const x = SABORES[k]; return x ? { n: x[0], c: x[1] } : { n: s, c: '#667f99' }; };
+/* Tarta de Navidad: cualquier sabor con la decoración navideña (D-076). En la planilla va en la columna «Especial Navidad»,
+   que tiene el precio con decoración; el sabor de cada una queda en la pestaña App (dato «sabores navidad»). */
+const NAV_SABORES = ['Golden Milk', 'Clásica cítrica', 'Avellanas', 'Maní', 'Chocolate y naranja', 'Café'];
+const NAV_PATRONES = [[/golden/, 'Golden Milk'], [/\bcafe\b/, 'Café'], [/avellana/, 'Avellanas'], [/chocolate/, 'Chocolate y naranja'], [/\bmani\b/, 'Maní'], [/citric|clasica/, 'Clásica cítrica']];
+const esNav = h => !!(PROD[h] && PROD[h].tipo === 'tarta' && /navidad/i.test(PROD[h].sabor));
+// Si la nota nombra un solo sabor, ese (para pedidos cargados antes de poder elegir el sabor).
+function saborEnNota(nota) {
+  const k = String(nota || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  const hay = NAV_PATRONES.filter(([re]) => re.test(k)).map(x => x[1]);
+  return hay.length === 1 ? hay[0] : null;
+}
+function leerNav(txt) { try { const o = JSON.parse(txt || '{}'); return o && typeof o === 'object' ? o : {}; } catch (e) { return {}; } }
+// "Café" o "Golden Milk ×1 · Café ×2"
+function navTxt(p, h) {
+  const o = (p.navSab || {})[h]; if (!o) return '';
+  const l = Object.entries(o).filter(x => x[1] > 0);
+  return l.length === 1 ? l[0][0] : l.map(([s, n]) => `${s} ×${n}`).join(' · ');
+}
 const PASOS = [
   { id: 'empaque', t: 'Empaque', cuando: 'A la mañana', d: 'Montaje en la caja' },
   { id: 'relleno', t: 'Relleno', cuando: 'A la mañana', d: 'Después, a la heladera' },
@@ -107,7 +126,7 @@ function modelo() {
       g, cobros, cobradoTot,
       saldo: p.tipo === 'Venta' ? Math.max(0, p.total - cobradoTot) : 0,
       tel: g('tel'), envio: Number(g('envio')) || 0, cancelado: g('cancelado'), entregado,
-      cambios: g('cambios de fecha')
+      cambios: g('cambios de fecha'), navSab: leerNav(g('sabores navidad'))
     });
   });
 }
@@ -325,7 +344,7 @@ function vProduccion(M) {
       <div>${l.map(t => `<label class="tarea ${t.hecho ? 'ok' : ''}">
         <input type="checkbox" data-act="paso" data-num="${t.p.num}" data-paso="${t.paso}" data-h="${esc(t.it.h)}" ${t.hecho ? 'checked' : ''}>
         <span class="dot" style="background:${colorItem(t.it.h)}"></span>
-        <span class="tx"><b>${esc(nombreItem(t.it.h))}${t.it.n > 1 ? ' ×' + t.it.n : ''}</b><small>#${t.p.num} · ${esc(t.p.cliente)} · entrega ${fDia(t.p.retiro)}</small></span>
+        <span class="tx"><b>${esc(nombreItem(t.it.h))}${t.it.n > 1 ? ' ×' + t.it.n : ''}${navTxt(t.p, t.it.h) ? ' · ' + esc(navTxt(t.p, t.it.h)) : ''}</b><small>#${t.p.num} · ${esc(t.p.cliente)} · entrega ${fDia(t.p.retiro)}</small></span>
         ${t.atrasado ? '<span class="pill amb">Atrasado</span>' : ''}</label>`).join('')}</div>
       ${ps.id === 'base' && pend.length ? `<button type="button" class="btn chico-b" data-act="moverBases">Pasar la tanda a otro día</button>` : ''}
     </section>`;
@@ -522,10 +541,14 @@ function lineasRemito(p) {
     if (pr.tipo !== 'tarta') return s === 'Caja surtida' ? 'Caja surtida' : `Porción de ${s.toLowerCase()}`;
     return /navidad/i.test(s) ? 'Tarta de Navidad' : /cítrica/i.test(s) ? `Tarta ${s.toLowerCase()}` : `Tarta de ${s.toLowerCase()}`;
   };
-  const items = p.items.filter(i => i.n > 0).map(i => {
+  const items = p.items.filter(i => i.n > 0).flatMap(i => {
     const pr = PROD[i.h], lista = D.precios && typeof D.precios[i.h] === 'number' ? D.precios[i.h] : 0;
     const com = pr && pr.tipo === 'tarta' && !/navidad/i.test(pr.sabor) && PRECIO_COMERCIO[pr.tam] ? PRECIO_COMERCIO[pr.tam] : lista;
-    return { nombre: desc(i.h, pr), n: i.n, tam: pr && pr.tipo === 'tarta' ? `${pr.tam} cm · ${PERSONAS[pr.tam] || ''}` : '—', lista, com, tarta: pr && pr.tipo === 'tarta' };
+    const base = { nombre: desc(i.h, pr), n: i.n, tam: pr && pr.tipo === 'tarta' ? `${pr.tam} cm · ${PERSONAS[pr.tam] || ''}` : '—', lista, com, tarta: pr && pr.tipo === 'tarta' };
+    // Tarta de Navidad: una línea por sabor, con el mismo precio
+    const nav = Object.entries((p.navSab || {})[i.h] || {}).filter(x => x[1] > 0);
+    if (!nav.length || nav.reduce((a, x) => a + x[1], 0) !== i.n) return [base];
+    return nav.map(([s, n]) => Object.assign({}, base, { nombre: `Tarta de Navidad, ${s === 'Golden Milk' ? s : s.toLowerCase()}`, n }));
   });
   const sub = k => items.reduce((a, i) => a + i[k] * i.n, 0);
   // Si el total coincide con precios de comercio (D-049), se muestran esos; si no, los de lista.
@@ -609,13 +632,8 @@ const CALC = Object.assign({ sel: {}, tab: 'compras', origen: '' }, leerLS(K_CAL
 const guardarCalc = () => guardarLS(K_CALC, { sel: CALC.sel, tab: CALC.tab, origen: CALC.origen, sinReceta: CALC.sinReceta || null, navidad: CALC.navidad || null });
 const gr = x => x >= 100 ? Math.round(x).toLocaleString('es-AR') : x.toLocaleString('es-AR', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
 // Tartas a rellenar entre dos días (los rellenos ya tachados no cuentan).
-// La tarta de Navidad puede ser de cualquier sabor (D-076): si la nota del pedido nombra uno solo, se usa ese.
-function recetaEnNota(nota) {
-  const k = String(nota || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
-  const hay = [[/golden/, 'Golden Milk'], [/\bcafe\b/, 'Café'], [/avellana/, 'Avellanas'], [/chocolate/, 'Chocolate y naranja'], [/\bmani\b/, 'Maní y coco'], [/citric|clasica/, 'Cítrica']]
-    .filter(([re]) => re.test(k)).map(x => x[1]);
-  return hay.length === 1 ? hay[0] : null;
-}
+// La tarta de Navidad puede ser de cualquier sabor (D-076). Se usa el sabor cargado en el pedido;
+// en los pedidos viejos, el que diga la nota, y si no, Golden Milk.
 function rellenosEntre(M, desde, hasta) {
   const sel = {}, sinReceta = {}, navidad = { golden: 0, nota: {} };
   let n = 0;
@@ -623,9 +641,14 @@ function rellenosEntre(M, desde, hasta) {
     if (t.paso !== 'relleno' || t.hecho || t.dia < desde || t.dia > hasta) continue;
     const pr = PROD[t.it.h];
     let rec = recetaDeSabor(pr.sabor);
-    if (/navidad/i.test(pr.sabor)) {
-      const otra = recetaEnNota(t.p.nota);
-      if (otra) { rec = otra; navidad.nota[otra] = (navidad.nota[otra] || 0) + t.it.n; } else navidad.golden += t.it.n;
+    if (esNav(t.it.h)) {
+      const cargados = Object.entries(t.p.navSab[t.it.h] || {}).filter(x => x[1] > 0);
+      if (cargados.length && cargados.reduce((a, x) => a + x[1], 0) === t.it.n && PROD_TAMS.includes(pr.tam)) {
+        for (const [s, q] of cargados) { const r = recetaDeSabor(s); sel[r + '|' + pr.tam] = (sel[r + '|' + pr.tam] || 0) + q; }
+        n += t.it.n; continue;
+      }
+      const otra = saborEnNota(t.p.nota);
+      if (otra) { rec = recetaDeSabor(otra); navidad.nota[otra] = (navidad.nota[otra] || 0) + t.it.n; } else navidad.golden += t.it.n;
     }
     n += t.it.n;
     if (!rec || !PROD_TAMS.includes(pr.tam)) { const s = sab(pr.sabor).n; sinReceta[s] = (sinReceta[s] || 0) + t.it.n; continue; }
@@ -684,7 +707,7 @@ function vCalculo(M) {
     <p class="chico">Toma los rellenos que todavía no tachaste. Después podés sumar o sacar a mano.</p>
     ${CALC.navidad && (CALC.navidad.golden || Object.keys(CALC.navidad.nota).length) ? `<p class="aviso"><b>Tartas de Navidad.</b> ${[
       CALC.navidad.golden ? `${CALC.navidad.golden} ${CALC.navidad.golden === 1 ? 'se cargó' : 'se cargaron'} como Golden Milk` : '',
-      ...Object.entries(CALC.navidad.nota).map(([s, n]) => `${n} como ${esc(s)}, por la nota del pedido`)].filter(Boolean).join('; ')}. Si alguna es de otro sabor, corregila con + y −. La decoración (crema de limón, cerezas y galleta) no entra en esta cuenta.</p>` : ''}
+      ...Object.entries(CALC.navidad.nota).map(([s, n]) => `${n} como ${esc(s)}, por la nota del pedido`)].filter(Boolean).join('; ')}: son pedidos sin el sabor cargado. Si alguna es de otro sabor, corregila con + y −, o cargale el sabor con «Editar» en el pedido.</p>` : ''}
     ${sinRec ? `<p class="aviso">${Object.entries(sinRec).map(([s, n]) => `${n} de ${esc(s)}`).join(', ')} no ${Object.values(sinRec).reduce((a, b) => a + b, 0) === 1 ? 'entra' : 'entran'} en la cuenta: falta su receta en produccion.js.</p>` : ''}
   </section>
   ${PROD_RECETAS.map(rec => { const tot = PROD_TAMS.reduce((a, t) => a + (CALC.sel[rec.n + '|' + t] || 0), 0); return `<section class="card calc-sabor">
@@ -799,17 +822,25 @@ function vPlata(M) {
 }
 
 /* ---------- Nuevo pedido ---------- */
-function npNuevo() { return { cliente: '', tel: '', tipo: 'Venta', canal: 'Público', tam: 16, items: {}, retiro: '', bloque: '', modo: 'Retira en persona', envio: '', desc: 0, totalManual: '', cobro: 'sena', otro: '', medio: 'Transferencia', nota: '' }; }
+function npNuevo() { return { cliente: '', tel: '', tipo: 'Venta', canal: 'Público', tam: 16, items: {}, nav: {}, retiro: '', bloque: '', modo: 'Retira en persona', envio: '', desc: 0, totalManual: '', cobro: 'sena', otro: '', medio: 'Transferencia', nota: '' }; }
 // Arma el formulario con los datos de un pedido ya cargado, para editarlo.
 function npDesde(p) {
   const comercio = /^Comercio\b/i.test(p.nota || '');
-  const items = {}; for (const i of p.items) items[i.h] = i.n;
+  const items = {}, nav = {};
+  for (const i of p.items) {
+    items[i.h] = i.n;
+    if (!esNav(i.h)) continue;
+    // Sabores de Navidad: los cargados; en un pedido viejo, el de la nota o Golden Milk (se ven y se pueden cambiar antes de guardar)
+    const o = Object.assign({}, p.navSab[i.h] || {});
+    if (Object.values(o).reduce((a, b) => a + b, 0) !== i.n) { for (const k in o) delete o[k]; o[saborEnNota(p.nota) || 'Golden Milk'] = i.n; }
+    nav[i.h] = o;
+  }
   const primera = p.items.map(i => PROD[i.h]).find(Boolean);
   const pct = Number((/(\d+)\s*%/.exec(p.descuento || '') || [])[1]) || 0;
   const n = Object.assign(npNuevo(), {
     edita: { fila: p.fila, num: p.num, pagoAntes: p.cobrado, cobrosDespues: p.cobros.reduce((a, c) => a + c.monto, 0) },
     cliente: p.cliente, tel: p.tel || '', tipo: p.tipo === 'Regalo' ? 'Regalo' : 'Venta', canal: comercio ? 'Comercio' : 'Público',
-    tam: primera ? (primera.tipo === 'tarta' ? primera.tam : 0) : 16, items,
+    tam: primera ? (primera.tipo === 'tarta' ? primera.tam : 0) : 16, items, nav,
     retiro: esFecha(p.retiro) ? p.retiro : '', bloque: p.bloque || '',
     modo: MODOS.some(m => m[0] === p.modalidad) ? p.modalidad : 'Retira en persona',
     envio: p.envio ? String(p.envio) : '', desc: [5, 10, 15].includes(pct) ? pct : 0,
@@ -863,7 +894,12 @@ function vNuevo(M) {
   <section class="card">
     <div class="fila entre"><h2 class="h2">Tartas</h2><span class="chico">Tamaño en cm</span></div>
     ${seg('tam', opcTam, NP.tam)}
-    <div>${prods.map(p => { const q = NP.items[p.h] || 0, pr = precio(p.h); return `<div class="prod"><span class="dot" style="background:${sab(p.sabor).c}"></span>
+    <div>${prods.map(p => { const q = NP.items[p.h] || 0, pr = precio(p.h);
+      if (esNav(p.h)) { const o = NP.nav[p.h] || {}; return `<div class="nav-bloque"><div class="prod"><span class="dot" style="background:${sab(p.sabor).c}"></span>
+        <span class="tx"><b>Navidad ${p.tam}</b><small>Con decoración navideña · ${pr == null ? 'sin precio de lista' : plata(pr)}</small></span><span class="chico">${q ? q + (q === 1 ? ' tarta' : ' tartas') : 'elegí el sabor'}</span></div>
+        ${NAV_SABORES.map(s => { const n = o[s] || 0; return `<div class="prod sub"><span class="dot" style="background:${sab(s).c === '#667f99' ? '#C79A2E' : sab(s).c}"></span><span class="tx">${esc(s)}${s === 'Golden Milk' ? ' <small>recomendado</small>' : ''}</span>
+          <span class="cont">${n ? `<button type="button" data-act="navCant" data-h="${esc(p.h)}" data-s="${esc(s)}" data-v="-1" aria-label="Una de Navidad ${esc(s)} menos">−</button><b>${n}</b>` : ''}<button type="button" class="mas" data-act="navCant" data-h="${esc(p.h)}" data-s="${esc(s)}" data-v="1" aria-label="Una de Navidad ${esc(s)} más">+</button></span></div>`; }).join('')}</div>`; }
+      return `<div class="prod"><span class="dot" style="background:${sab(p.sabor).c}"></span>
       <span class="tx"><b>${esc(nombreItem(p.h))}</b><small>${pr == null ? 'Sin precio de lista' : plata(pr)}</small></span>
       <span class="cont">${q ? `<button type="button" data-act="cant" data-h="${esc(p.h)}" data-v="-1" aria-label="Una menos">−</button><b>${q}</b>` : ''}<button type="button" class="mas" data-act="cant" data-h="${esc(p.h)}" data-v="1" aria-label="Una más de ${esc(nombreItem(p.h))}">+</button></span></div>`; }).join('')}</div>
     ${elegidas.length ? `<div class="tartas">${elegidas.map(l => chipTarta({ h: l.h, n: l.q })).join('')}</div>` : ''}
@@ -992,7 +1028,7 @@ function renderSheet(M) {
   el.innerHTML = html;
 }
 function hojaPedido(p) {
-  const lineas = p.items.map(i => `<div class="dato"><span><span class="dot" style="background:${colorItem(i.h)}"></span> ${esc(nombreItem(i.h))}</span><span>×${i.n}</span></div>`).join('');
+  const lineas = p.items.map(i => `<div class="dato"><span><span class="dot" style="background:${colorItem(i.h)}"></span> ${esc(nombreItem(i.h))}${navTxt(p, i.h) ? `<br><small class="chico">${esc(navTxt(p, i.h))}</small>` : ''}</span><span>×${i.n}</span></div>`).join('');
   const cobros = p.cobros.map(c => `<div class="dato"><span>Cobro ${fCorta(c.fecha)} · ${esc(c.medio)}</span><span>${plata(c.monto)}</span></div>`).join('');
   const verCli = `<button type="button" class="btn" data-act="verCliente" data-v="${esc(claveCliente(p.cliente))}">Ver cliente</button>`;
   const recien = UI.sheet && UI.sheet.nuevo;
@@ -1024,7 +1060,7 @@ function hojaPedido(p) {
     </div>`);
 }
 function textoPedido(p) {
-  return [`Pedido #${p.num} · ${p.cliente}`, ...p.items.map(i => `${nombreItem(i.h)} ×${i.n}`),
+  return [`Pedido #${p.num} · ${p.cliente}`, ...p.items.map(i => `${nombreItem(i.h)} ×${i.n}${navTxt(p, i.h) ? ` (${navTxt(p, i.h)})` : ''}`),
     `Total ${plata(p.total)}${p.tipo === 'Venta' ? ` · Pagado ${plata(p.cobradoTot)} · Saldo ${plata(p.saldo)}` : ''}`,
     `Entrega: ${fDia(p.retiro)}${p.bloque ? ', ' + bloqueTxt(p.bloque) : ''} · ${p.modalidad}`].join('\n');
 }
@@ -1127,6 +1163,13 @@ const ACC = {
   },
   np: d => { const v = ['tam', 'desc'].includes(d.campo) ? Number(d.v) : d.v; NP[d.campo] = v; if (['desc', 'canal', 'tipo', 'modo'].includes(d.campo)) npSoltarTotal(); if (d.campo === 'tipo' && v === 'Regalo') NP.cobro = 'nada'; if (d.campo === 'tipo' && v === 'Venta') NP.cobro = 'sena'; render(); },
   cant: d => { NP.items[d.h] = Math.max(0, (NP.items[d.h] || 0) + Number(d.v)); npSoltarTotal(); render(); },
+  // Tarta de Navidad: se elige por sabor; la cantidad de la columna «Especial Navidad» es la suma
+  navCant: d => {
+    const o = NP.nav[d.h] = NP.nav[d.h] || {};
+    o[d.s] = Math.max(0, (o[d.s] || 0) + Number(d.v)); if (!o[d.s]) delete o[d.s];
+    NP.items[d.h] = Object.values(o).reduce((a, b) => a + b, 0);
+    npSoltarTotal(); render();
+  },
   guardarPedido: async () => {
     const c = npCalc();
     const falta = !NP.cliente.trim() ? 'Falta el nombre del cliente.' : !c.n ? 'Agregá al menos una tarta.' : !esFecha(NP.retiro) ? 'Elegí la fecha de entrega.' : c.sinPrecio && c.manual == null ? 'Hay tartas sin precio: poné el total a mano.' : '';
@@ -1139,13 +1182,19 @@ const ACC = {
       descuento: NP.desc ? NP.desc + '%' : 'Sin descuento',
       nota: [NP.canal === 'Comercio' && NP.tipo === 'Venta' ? 'Comercio' : '', NP.nota.trim()].filter(Boolean).join('. ')
     };
+    // Sabores de las tartas de Navidad, para la pestaña App
+    const nav = {}; for (const l of c.lineas) if (esNav(l.h) && NP.nav[l.h]) nav[l.h] = NP.nav[l.h];
+    const navJson = Object.keys(nav).length ? JSON.stringify(nav) : '';
     if (NP.edita) {
       const E = NP.edita;
+      const antes = (pedidoDe(E.fila) || {}).navSab || {};
       const j = await enviar('editar', { pedido: Object.assign(pedido, { fila: E.fila, num: E.num }) });
+      if (j && (navJson || Object.keys(antes).length)) marcar([[E.num, 'sabores navidad', navJson]]);
       if (j) { NP = null; UI.tab = 'pedidos'; const p = modelo().find(x => x.num === E.num); UI.sheet = p ? { t: 'ver', f: p.fila } : null; render(); toast(`Pedido #${E.num} actualizado en la planilla.`); }
       return;
     }
     const j = await enviar('pedido', { pedido });
+    if (j && navJson) marcar([[j.num, 'sabores navidad', navJson]]);
     if (j) { NP = null; UI.tab = 'pedidos'; UI.filtro = 'proximos'; const p = modelo().filter(x => x.num === j.num).pop(); UI.sheet = p ? { t: 'ver', f: p.fila, nuevo: true } : null; render(); toast(`Pedido #${j.num} guardado. Ya está en Producción y Entregas.`); }
   }
 };

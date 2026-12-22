@@ -159,6 +159,13 @@ main { padding: 6px 18px calc(110px + env(safe-area-inset-bottom)); display: fle
 .prod:first-child { border-top: 0; }
 .prod .tx { flex: 1; display: flex; flex-direction: column; gap: 2px; }
 .prod .tx small { font-size: 13px; color: var(--gris); }
+/* Tarta de Navidad: un renglón por sabor */
+.nav-bloque { border-top: 1px solid var(--linea); padding-bottom: 6px; }
+.nav-bloque:first-child { border-top: 0; }
+.nav-bloque > .prod { border-top: 0; }
+.prod.sub { min-height: 46px; padding-left: 20px; border-top: 1px dashed var(--linea); }
+.prod.sub .tx { flex-direction: row; align-items: baseline; gap: 6px; font-size: 15px; }
+.prod.sub .dot { width: 8px; height: 8px; }
 .cont { display: flex; align-items: center; gap: 4px; }
 .cont button { width: 44px; height: 44px; border-radius: 13px; border: 1px solid var(--borde); background: #fff; font-size: 22px; font-weight: 600; line-height: 1; }
 .cont button.mas { background: var(--boton); border-color: var(--boton); color: #fff; }
